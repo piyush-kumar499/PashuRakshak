@@ -45,6 +45,19 @@ object SyncEngine {
     @Volatile
     private var retryJob: Job? = null
 
+    /**
+     * True when no authenticated sync can run. An expired token becomes a clean
+     * sign-out with a UI signal instead of a silent no-op on every write.
+     */
+    private fun sessionUnusable(): Boolean {
+        if (SessionManager.isLoggedIn) return false
+        if (SessionManager.isSessionExpired) {
+            SessionManager.invalidateSession()
+            SyncStatusHolder.onSessionRejected()
+        }
+        return true
+    }
+
     /** Result of one push sweep, including the reason it failed. */
     data class PushOutcome(
         val ok: Boolean,
@@ -55,15 +68,7 @@ object SyncEngine {
 
     /** Queue an immediate push of everything still marked pending. */
     fun requestPush() {
-        if (!SessionManager.isLoggedIn) {
-            // A token that expired while the app was open used to make every
-            // write a silent no-op. Drop the dead credentials and tell the UI.
-            if (SessionManager.isSessionExpired) {
-                SessionManager.invalidateSession()
-                SyncStatusHolder.onSessionRejected()
-            }
-            return
-        }
+        if (sessionUnusable()) return
         pushDirty.set(true)
         if (!pushScheduled.compareAndSet(false, true)) return
 
@@ -110,7 +115,7 @@ object SyncEngine {
 
     /** Delta pull (only rows changed since the last cursor), throttled. */
     fun requestPull(force: Boolean = false) {
-        if (!SessionManager.isLoggedIn) return
+        if (sessionUnusable()) return
         if (!pullScheduled.compareAndSet(false, true)) return
         scope.launch {
             try {
@@ -125,7 +130,7 @@ object SyncEngine {
 
     /** Full pull — ignores cursors, so a missed delta cannot leave stale rows. */
     fun requestFullPull() {
-        if (!SessionManager.isLoggedIn) return
+        if (sessionUnusable()) return
         if (!pullScheduled.compareAndSet(false, true)) return
         scope.launch {
             try {
@@ -153,7 +158,7 @@ object SyncEngine {
 
     /** Activity resumed: wake the backend, flush pending writes, refresh deltas. */
     fun onForeground() {
-        if (!SessionManager.isLoggedIn) return
+        if (sessionUnusable()) return
         scope.launch {
             runCatching { RemoteSync.warmUp() }
             requestPush()

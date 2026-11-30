@@ -662,9 +662,10 @@ object RemoteSync {
         lastUnauthorized = lastUnauthorized ||
             error.message?.contains("HTTP 401") == true
         if (lastUnauthorized) {
-            // Surface a rejected token even when it happens during a pull, so the
-            // user is told to sign in again instead of staring at stale data.
-            SyncStatusHolder.onPushFailed(lastError, unauthorized = true)
+            // A rejected token fails every call, including pulls. Drop it now so
+            // the user is sent to sign in instead of staring at stale data.
+            SessionManager.invalidateSession()
+            SyncStatusHolder.onSessionRejected()
         }
     }
 
