@@ -1,0 +1,2 @@
+a1eadb00f8c46ba9a721db827e7f56fbac5bd0e6279b8ba58b261227d58de44b  PashuRakshak-Farmer-v1.12.apk
+c0636c92d89ee9e0d463ac31967d55a6c5752d4ba6a178a761c2a6c7f171f0b9  PashuRakshak-Vet-v1.12.apk
