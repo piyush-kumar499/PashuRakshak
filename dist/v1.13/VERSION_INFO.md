@@ -1,11 +1,11 @@
-﻿# PashuRakshak v1.13
+# PashuRakshak v1.13
 
 | | |
 |---|---|
 | Version name | 1.13 |
 | Version code | 14 |
 | Build date | 2026-11-30 18:26:51 +05:30 |
-| Git commit | a6a9b6f (main) |
+| Git commit | 7efcdd0 (main) |
 | Signing key | PashuRakshak release keystore |
 | Signing cert SHA-256 | 4c22286b58b4cde8e7fbba742bdf2f6ffdc78c0d4ddd7d1728843d665d276ee4 |
 
