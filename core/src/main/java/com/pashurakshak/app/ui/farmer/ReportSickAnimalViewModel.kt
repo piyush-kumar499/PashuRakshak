@@ -12,7 +12,7 @@ import com.pashurakshak.app.data.local.Animal
 import com.pashurakshak.app.data.local.ReportStatus
 import com.pashurakshak.app.data.local.SymptomReport
 import com.pashurakshak.app.data.remote.ReportPushApi
-import com.pashurakshak.app.data.sync.SyncScheduler
+import com.pashurakshak.app.data.sync.SyncEngine
 import com.pashurakshak.app.di.ServiceLocator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -115,7 +115,7 @@ class ReportSickAnimalViewModel(
             }
 
             launch {
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
                 runCatching {
                     animalRepository.getAll().filter { it.ownerFarmerId == farmerId }
                 }.onSuccess { animals ->
@@ -318,6 +318,21 @@ class ReportSickAnimalViewModel(
                 )
                 val reportId = report.id
                 reportRepository.insert(report)
+                // 1) Write-through: get the report into the database immediately.
+                //    The AI advisory is slow, so it must never gate the DB write.
+                //    This runs before the local alert inserts: those enqueue work
+                //    for the sync engine, which would otherwise push the same
+                //    report a second time in parallel.
+                val fastPush = ServiceLocator.reportPushApi.pushReport(
+                    report,
+                    skipAi = true,
+                    connectTimeoutMs = 5_000,
+                    readTimeoutMs = 12_000,
+                )
+                val persisted = fastPush is ReportPushApi.PushResult.Success
+                if (persisted) {
+                    reportRepository.update(report.copy(synced = true))
+                }
                 runCatching {
                     alertRepository.insert(
                         Alert(
@@ -337,31 +352,32 @@ class ReportSickAnimalViewModel(
                         )
                     }
                 }
-                // Direct push to get aiAdvisory back immediately.
-                val pushResult = ServiceLocator.reportPushApi.pushReport(report)
+
+                // 2) Generate the AI advisory and show the same popup as before.
+                val pushResult = ServiceLocator.reportPushApi.pushReport(
+                    report.copy(synced = persisted),
+                )
                 when (pushResult) {
                     is ReportPushApi.PushResult.Success -> {
                         val aiAdvisory = pushResult.aiAdvisory
                         reportRepository.update(
                             report.copy(synced = true, aiAdvisory = aiAdvisory),
                         )
+                        // Pick up the server's vet assignment / risk category.
+                        SyncEngine.requestPull()
                         _uiState.update { it.copy(isSubmitting = false, submitted = true, aiAdvisory = aiAdvisory, lastReportId = reportId, lastQrCodeId = report.qrCodeId) }
                     }
                     is ReportPushApi.PushResult.Failure -> {
-                        runCatching {
-                            com.pashurakshak.app.data.sync.SyncScheduler.triggerNow(
-                                com.pashurakshak.app.di.ServiceLocator.context,
-                            )
+                        if (!persisted) {
+                            // Keep the report queued for the fast retry loop.
+                            SyncEngine.requestPush()
                         }
                         _uiState.update { it.copy(isSubmitting = false, submitted = true, aiAdvisory = null, lastReportId = reportId, lastQrCodeId = report.qrCodeId) }
                     }
                 }
             }.onFailure { error ->
-                runCatching {
-                    com.pashurakshak.app.data.sync.SyncScheduler.triggerNow(
-                        com.pashurakshak.app.di.ServiceLocator.context,
-                    )
-                }
+                // The local row (if inserted) stays queued; retry immediately.
+                SyncEngine.requestPush()
                 _uiState.update {
                     it.copy(isSubmitting = false, error = error.message ?: "Failed to submit report")
                 }

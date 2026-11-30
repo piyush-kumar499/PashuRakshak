@@ -6,6 +6,7 @@ import { generateAdvisory } from '../services/aiAdvisory.js';
 import { analyzeRisk } from '../services/aiRiskScore.js';
 import { appendAuditLog } from '../services/auditLog.js';
 import { idempotencyReplay, idempotencyStore } from '../services/idempotency.js';
+import { sendPushToUid } from '../../../core/services/push.js';
 
 const router = Router();
 
@@ -209,18 +210,29 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
     if (animalRow.rows.length === 0) {
       await db.execute({
         sql: `INSERT OR IGNORE INTO pashu_animals
-            (id, owner_farmer_id, species, name, qr_code_id, created_at)
-          VALUES (?, ?, 'unknown', 'Unknown animal', ?, ?)`,
-        args: [animalId, farmerId, `QR-PENDING-${animalId}`, Date.now()],
+            (id, owner_farmer_id, species, name, qr_code_id, created_at, updated_at)
+          VALUES (?, ?, 'unknown', 'Unknown animal', ?, ?, ?)`,
+        args: [animalId, farmerId, `QR-PENDING-${animalId}`, Date.now(), Date.now()],
       });
     }
 
-     await db.execute({
+    // Only a vet push can change the case state the farmer cares about, so the
+    // farmer's own (latency-sensitive) write skips this lookup entirely.
+    let previousReport = null;
+    if (isVet) {
+      const previous = await db.execute({
+        sql: 'SELECT status, vet_assessment, assigned_vet_id FROM pashu_symptom_reports WHERE id = ?',
+        args: [id],
+      });
+      previousReport = previous.rows[0] ?? null;
+    }
+
+    await db.execute({
         sql: `INSERT INTO pashu_symptom_reports (
             id, animal_id, farmer_id, symptoms, photo_local_path, photo_remote_url,
             latitude, longitude, risk_score, risk_breakdown, status, synced, created_at, village, assigned_vet_id, vet_assessment, qr_code_id, disease_description,
-            resolved_at, resolved_by, resolution_note
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            resolved_at, resolved_by, resolution_note, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             animal_id = excluded.animal_id,
             farmer_id = excluded.farmer_id,
@@ -250,7 +262,8 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
             disease_description = COALESCE(excluded.disease_description, NULLIF(pashu_symptom_reports.disease_description, 'null')),
             resolved_at = CASE WHEN ? THEN excluded.resolved_at ELSE pashu_symptom_reports.resolved_at END,
             resolved_by = CASE WHEN ? THEN excluded.resolved_by ELSE NULLIF(pashu_symptom_reports.resolved_by, 'null') END,
-            resolution_note = CASE WHEN ? THEN excluded.resolution_note ELSE NULLIF(pashu_symptom_reports.resolution_note, 'null') END`,
+            resolution_note = CASE WHEN ? THEN excluded.resolution_note ELSE NULLIF(pashu_symptom_reports.resolution_note, 'null') END,
+            updated_at = excluded.updated_at`,
        args: [
          id,
          animalId,
@@ -273,6 +286,7 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
           resolvedAt,
           resolvedBy,
           resolutionNote,
+          Date.now(),
           // vet flags for the UPDATE CASEs (status, assigned_vet_id,
           // vet_assessment); resolution stays untouched unless a vet sends
           // status=resolved explicitly.
@@ -349,6 +363,24 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
         payload: { status, village, flags },
       });
 
+      // Tell the farmer's devices to pull this case immediately. Best-effort:
+      // a push failure must never fail the report write.
+      const statusChanged = isVet && (
+        !previousReport ||
+        previousReport.status !== status ||
+        (vetAssessment && previousReport.vet_assessment !== vetAssessment)
+      );
+      if (statusChanged) {
+        void sendPushToUid(
+          farmerId,
+          'Case updated',
+          `A vet updated your animal's case${status ? ` — ${String(status).replace(/_/g, ' ')}` : ''}.`,
+          { type: 'report_updated', reportId: id },
+        ).catch((error) => {
+          console.error('[pashu-health/reports] farmer push failed:', error?.message ?? error);
+        });
+      }
+
       const responseBody = { success: true, aiAdvisory, flags };
       await idempotencyStore(db, req, responseBody);
       return res.status(200).json(responseBody);
@@ -392,21 +424,37 @@ router.post('/analyze-risk', verifySession, requireRole('farmer', 'vet'), async 
   return res.status(200).json(result);
 });
 
-/** GET /api/v1/pashu-health/reports — farmers see own, vets see all. */
+/** GET /api/v1/pashu-health/reports — farmers see own, vets see all.
+ *  Optional `?since=<ms>` returns only reports written after that timestamp. */
 router.get('/', verifySession, async (req, res) => {
   try {
-    const result = req.role === 'vet'
-      ? await db.execute('SELECT * FROM pashu_symptom_reports ORDER BY created_at DESC')
-      : await db.execute({
-        sql: 'SELECT * FROM pashu_symptom_reports WHERE farmer_id = ? ORDER BY created_at DESC',
-        args: [req.userId],
-      });
+    const since = num(req.query.since, 0);
+    const serverTime = Date.now();
+    let result;
+    if (req.role === 'vet') {
+      result = since > 0
+        ? await db.execute({
+          sql: 'SELECT * FROM pashu_symptom_reports WHERE updated_at > ? ORDER BY created_at DESC',
+          args: [since],
+        })
+        : await db.execute('SELECT * FROM pashu_symptom_reports ORDER BY created_at DESC');
+    } else {
+      result = since > 0
+        ? await db.execute({
+          sql: 'SELECT * FROM pashu_symptom_reports WHERE farmer_id = ? AND updated_at > ? ORDER BY created_at DESC',
+          args: [req.userId, since],
+        })
+        : await db.execute({
+          sql: 'SELECT * FROM pashu_symptom_reports WHERE farmer_id = ? ORDER BY created_at DESC',
+          args: [req.userId],
+        });
+    }
     const reports = result.rows.map((row) => ({
       ...row,
       qrVerified: row.qr_verified === 1 || row.qr_verified === true,
       verifiedAt: row.verified_at ?? null,
     }));
-    return res.status(200).json({ reports });
+    return res.status(200).json({ reports, serverTime });
   } catch (error) {
     console.error('[pashu-health/reports] list failed:', error);
     return res.status(500).json({ error: 'list_failed', message: 'Could not list reports.' });

@@ -7,6 +7,7 @@ import { appendAuditLog } from '../services/auditLog.js';
 import { haversineKm } from '../services/clusterDetection.js';
 import { verifyQrPayload } from '../services/qrSign.js';
 import { idempotencyReplay, idempotencyStore } from '../services/idempotency.js';
+import { sendPushToUid } from '../../../core/services/push.js';
 
 const router = Router();
 
@@ -76,7 +77,7 @@ router.post('/', verifyAppKey, verifySession, requireRole('vet'), async (req, re
 
     // Look up the report to get animal_id, assigned_vet_id, village, and status
     const reportResult = await db.execute({
-      sql: `SELECT p.symptoms, a.qr_code_id AS animal_qr_code_id, p.qr_code_id AS report_qr_code_id,
+      sql: `SELECT p.symptoms, p.farmer_id, a.qr_code_id AS animal_qr_code_id, p.qr_code_id AS report_qr_code_id,
         a.species, p.village, p.assigned_vet_id, p.status, p.latitude AS report_lat, p.longitude AS report_lon, p.created_at
         FROM pashu_symptom_reports p
         JOIN pashu_animals a ON p.animal_id = a.id
@@ -170,9 +171,9 @@ router.post('/', verifyAppKey, verifySession, requireRole('vet'), async (req, re
         SET vet_assessment = ?, status = 'resolved', qr_verified = 1,
             assigned_vet_id = COALESCE(NULLIF(assigned_vet_id, 'null'), ?),
             verified_at = ?, verified_by = ?, resolved_at = ?,
-            resolved_by = ?, resolution_note = ?
+            resolved_by = ?, resolution_note = ?, updated_at = ?
         WHERE id = ?`,
-      args: [assessment, vetUserId, now, vetUserId, now, vetUserId, resolutionNote, reportId],
+      args: [assessment, vetUserId, now, vetUserId, now, vetUserId, resolutionNote, now, reportId],
     });
 
     await appendAuditLog(db, {
@@ -182,6 +183,19 @@ router.post('/', verifyAppKey, verifySession, requireRole('vet'), async (req, re
       entityId: reportId,
       payload: { assessment, matched, confidence, flags },
     });
+
+    // The farmer's device should pull the resolved case immediately instead of
+    // waiting for its next periodic sync. Best-effort — never fail the visit.
+    if (reportRow.farmer_id) {
+      void sendPushToUid(
+        reportRow.farmer_id,
+        'Visit verified',
+        'A vet verified the visit and resolved the case.',
+        { type: 'report_updated', reportId },
+      ).catch((error) => {
+        console.error('[pashu-health/visits] farmer push failed:', error?.message ?? error);
+      });
+    }
 
     // If assessment === 'risky', insert a pashu_gov_alerts row
     if (assessment === 'risky') {

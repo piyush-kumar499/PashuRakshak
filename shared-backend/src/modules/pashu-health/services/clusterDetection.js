@@ -94,9 +94,9 @@ export async function detectClusterForReport(report, appId = null) {
   if (alertCreated) {
     alertId = randomUUID();
     await db.execute({
-      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at)
-        VALUES (?, 'vet', 'all-vets', ?, 0, ?)`,
-      args: [alertId, message, Date.now()],
+      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at, updated_at)
+        VALUES (?, 'vet', 'all-vets', ?, 0, ?, ?)`,
+      args: [alertId, message, Date.now(), Date.now()],
     });
     // Best-effort push to registered vets for this app — never fails detection.
     void notifyVets(appId, message).catch((error) => {
@@ -106,9 +106,9 @@ export async function detectClusterForReport(report, appId = null) {
 
   const placeholders = involvedIds.map(() => '?').join(', ');
   await db.execute({
-    sql: `UPDATE pashu_symptom_reports SET status = 'vet_assigned'
+    sql: `UPDATE pashu_symptom_reports SET status = 'vet_assigned', updated_at = ?
       WHERE status = 'reported' AND id IN (${placeholders})`,
-    args: involvedIds,
+    args: [Date.now(), ...involvedIds],
   });
 
   return {
@@ -149,8 +149,8 @@ export async function categorizeAndAssign(report, appId) {
 
   try {
     await db.execute({
-      sql: 'UPDATE pashu_symptom_reports SET ai_risk_category = ? WHERE id = ?',
-      args: [category, report.id],
+      sql: 'UPDATE pashu_symptom_reports SET ai_risk_category = ?, updated_at = ? WHERE id = ?',
+      args: [category, Date.now(), report.id],
     });
 
     // Re-pushes (for example after a photo upload) must not assign the same vet
@@ -187,8 +187,8 @@ export async function categorizeAndAssign(report, appId) {
     const now = Date.now();
 
     await db.execute({
-      sql: 'UPDATE pashu_symptom_reports SET assigned_vet_id = ? WHERE id = ?',
-      args: [vetUserId, report.id],
+      sql: 'UPDATE pashu_symptom_reports SET assigned_vet_id = ?, updated_at = ? WHERE id = ?',
+      args: [vetUserId, now, report.id],
     });
 
     await appendAuditLog(db, {
@@ -202,9 +202,9 @@ export async function categorizeAndAssign(report, appId) {
     const alertId = randomUUID();
     const message = `AI risk ${category} — report ${report.id} in ${village} assigned to vet`;
     await db.execute({
-      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at)
-        VALUES (?, 'vet', ?, ?, 0, ?)`,
-      args: [alertId, vetUserId, message, now],
+      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at, updated_at)
+        VALUES (?, 'vet', ?, ?, 0, ?, ?)`,
+      args: [alertId, vetUserId, message, now, now],
     });
   } catch (error) {
     console.error(`[categorizeAndAssign] failed for report ${report.id}:`, error);

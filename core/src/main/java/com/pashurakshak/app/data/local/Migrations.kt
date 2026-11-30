@@ -15,7 +15,15 @@ object Migrations {
         Migration(version = 5, sql = ADD_QR_VERIFIED_COLUMNS),
         Migration(version = 6, sql = ADD_RESOLUTION_COLUMNS),
         Migration(version = 7, sql = PENDING_SYNC_QUEUE),
+        Migration(version = 8, sql = SYNC_STATE),
     )
+
+    private const val SYNC_STATE = """
+        CREATE TABLE IF NOT EXISTS sync_state (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL
+        );
+    """
 
     private const val PENDING_SYNC_QUEUE = """
         CREATE TABLE IF NOT EXISTS pending_sync (

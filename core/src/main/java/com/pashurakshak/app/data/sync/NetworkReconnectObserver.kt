@@ -28,8 +28,8 @@ object NetworkReconnectObserver {
 
         val networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                Log.d(TAG, "Network available — triggering immediate sync")
-                SyncScheduler.triggerNow(appContext)
+                Log.d(TAG, "Network available — flushing pending writes and pulling")
+                SyncEngine.onNetworkAvailable()
             }
         }
         callback = networkCallback

@@ -3,6 +3,7 @@ package com.pashurakshak.app.data.remote
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.pashurakshak.app.data.sync.SyncEngine
 import com.pashurakshak.app.notifications.AppNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -25,8 +26,16 @@ class PushMessagingService : FirebaseMessagingService() {
             ?: DEFAULT_TITLE
         val body = message.data["body"]
             ?: message.notification?.body
-            ?: return
-        AppNotifications.show(applicationContext, title, body)
+
+        if (body != null) {
+            AppNotifications.show(applicationContext, title, body)
+        }
+
+        // Data push from the backend: a vet changed this case. Pull it now so
+        // the farmer's screen does not wait for the next periodic sync.
+        if (message.data["type"] == "report_updated") {
+            SyncEngine.requestPull(force = true)
+        }
     }
 
     override fun onNewToken(token: String) {

@@ -52,7 +52,7 @@ class MyReportsViewModel(
             }
 
             launch {
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
                 runCatching { loadItems() }.onSuccess { items ->
                     _uiState.update { it.copy(isLoading = false, items = items) }
                 }

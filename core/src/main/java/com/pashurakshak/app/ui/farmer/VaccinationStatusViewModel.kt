@@ -54,7 +54,7 @@ class VaccinationStatusViewModel(
             }
 
             launch {
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
                 runCatching { loadItems() }.onSuccess { (items, animals, animalCount) ->
                     _uiState.update { it.copy(isLoading = false, items = items, animals = animals, animalCount = animalCount) }
                 }
@@ -87,7 +87,6 @@ class VaccinationStatusViewModel(
                     nextDue = nextDue,
                 )
                 vaccinationRepository.insert(vaccination)
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pushVaccination(vaccination) }
                 val animalLabel = animalRepository.getById(animalId)?.let { "${it.name} (${it.species})" }
                     ?: "animal"
                 alertRepository.insert(
@@ -120,7 +119,6 @@ class VaccinationStatusViewModel(
         viewModelScope.launch {
             runCatching {
                 vaccinationRepository.delete(id)
-                com.pashurakshak.app.data.sync.RemoteSync.pushVaccinationDelete(id)
             }.onSuccess { refresh() }
                 .onFailure { error ->
                     _uiState.update { it.copy(error = error.message ?: "Failed to delete vaccination") }
@@ -132,7 +130,6 @@ class VaccinationStatusViewModel(
         viewModelScope.launch {
             runCatching {
                 vaccinationRepository.update(vaccination)
-                com.pashurakshak.app.data.sync.RemoteSync.pushVaccination(vaccination)
             }.onSuccess { refresh() }
                 .onFailure { error ->
                     _uiState.update { it.copy(error = error.message ?: "Failed to update vaccination") }

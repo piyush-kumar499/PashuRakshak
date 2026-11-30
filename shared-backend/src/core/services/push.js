@@ -27,8 +27,12 @@ function withTimeout(promise, label) {
  * Returns { uid, sent, failureCount } — or { skipped: 'no_tokens' }.
  * Throws if Firebase is not configured; individual token failures are
  * reported in failureCount, not thrown.
+ *
+ * [data] is delivered alongside the visible notification. The Android client
+ * uses `type: 'report_updated'` to pull the changed report immediately instead
+ * of waiting for the next periodic sync.
  */
-export async function sendPushToUid(uid, title, body) {
+export async function sendPushToUid(uid, title, body, data = {}) {
   ensureFirebase();
 
   const tokensResult = await db.execute({
@@ -42,10 +46,17 @@ export async function sendPushToUid(uid, title, body) {
     return { uid, sent: 0, failureCount: 0, skipped: 'no_tokens' };
   }
 
+  // FCM data values must be strings.
+  const payloadData = { title, body };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined || value === null) continue;
+    payloadData[key] = String(value);
+  }
+
   const result = await withTimeout(
     getMessaging().sendEachForMulticast({
       notification: { title, body },
-      data: { title, body },
+      data: payloadData,
       tokens,
     }),
     'FCM send',

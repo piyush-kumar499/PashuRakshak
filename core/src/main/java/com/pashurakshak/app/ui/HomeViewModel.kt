@@ -58,7 +58,7 @@ class HomeViewModel(
 
             // Refresh from the backend in the background, then repaint.
             launch {
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
                 runCatching { buildState() }.onSuccess { state ->
                     _uiState.update { state }
                 }

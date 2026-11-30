@@ -3,6 +3,7 @@ package com.pashurakshak.app
 import android.app.Application
 import com.pashurakshak.app.data.SessionManager
 import com.pashurakshak.app.data.sync.NetworkReconnectObserver
+import com.pashurakshak.app.data.sync.SyncEngine
 import com.pashurakshak.app.data.sync.SyncScheduler
 import com.pashurakshak.app.di.ServiceLocator
 import com.pashurakshak.app.notifications.AppNotifications
@@ -14,11 +15,10 @@ class PashuRakshakApplication : Application() {
         SessionManager.initialize(this)
         ServiceLocator.initialize(this)
         AppNotifications.ensureChannel(this)
-        // Offline sync engine: periodic every 15 min (network-constrained) + immediate
-        // run whenever connectivity returns. Screens load local-first and refresh
-        // themselves, so we don't force a blocking sync here.
+        // Offline sync engine: a 15-minute WorkManager safety net for when the
+        // process dies, plus an immediate in-process flush/refresh on start.
         SyncScheduler.schedulePeriodic(this)
-        SyncScheduler.triggerNow(this)
+        SyncEngine.onAppStarted()
         NetworkReconnectObserver.register(this)
     }
 }

@@ -5,6 +5,7 @@ import com.pashurakshak.app.data.local.TursoClient
 import com.pashurakshak.app.data.local.boolean
 import com.pashurakshak.app.data.local.long
 import com.pashurakshak.app.data.local.string
+import com.pashurakshak.app.data.sync.SyncEngine
 import tech.turso.libsql.Row
 
 class AlertRepository(
@@ -15,6 +16,7 @@ class AlertRepository(
     suspend fun insert(alert: Alert) {
         insertRow(alert)
         pendingSync.enqueueUpsert(PendingSyncRepository.EntityType.ALERT, alert.id)
+        SyncEngine.requestPush()
     }
 
     private suspend fun insertRow(alert: Alert) {
@@ -62,16 +64,19 @@ class AlertRepository(
             alert.id,
         )
         pendingSync.enqueueUpsert(PendingSyncRepository.EntityType.ALERT, alert.id)
+        SyncEngine.requestPush()
     }
 
     suspend fun markRead(id: String) {
         db.execute("UPDATE alerts SET read = 1 WHERE id = ?", id)
         pendingSync.enqueueUpsert(PendingSyncRepository.EntityType.ALERT, id)
+        SyncEngine.requestPush()
     }
 
     suspend fun delete(id: String) {
         db.execute("DELETE FROM alerts WHERE id = ?", id)
         pendingSync.enqueueDelete(PendingSyncRepository.EntityType.ALERT, id)
+        SyncEngine.requestPush()
     }
 
     /** Insert-if-missing (remote pull) — never enqueue the pulled row for re-upload. */
@@ -79,6 +84,30 @@ class AlertRepository(
         val exists = db.query("SELECT id FROM alerts WHERE id = ?", alert.id) { it[0] }.isNotEmpty()
         if (!exists) {
             runCatching { insertRow(alert) }
+        }
+    }
+
+    /** Upsert from a remote pull — never clears a locally-read alert. */
+    suspend fun upsertFromRemote(alert: Alert) {
+        val existing = getById(alert.id)
+        if (existing == null) {
+            runCatching { insertRow(alert) }
+        } else {
+            val merged = alert.copy(read = existing.read || alert.read)
+            if (existing != merged) {
+                runCatching {
+                    db.execute(
+                        "UPDATE alerts SET recipient_role = ?, recipient_id = ?, message = ?, " +
+                            "read = ?, created_at = ? WHERE id = ?",
+                        merged.recipientRole,
+                        merged.recipientId,
+                        merged.message,
+                        if (merged.read) 1 else 0,
+                        merged.createdAt,
+                        merged.id,
+                    )
+                }
+            }
         }
     }
 

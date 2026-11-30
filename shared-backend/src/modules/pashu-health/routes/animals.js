@@ -64,16 +64,18 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
         message: 'This animal belongs to another farmer.',
       });
     }
+    const now = Date.now();
     await db.execute({
-      sql: `INSERT INTO pashu_animals (id, owner_farmer_id, species, name, qr_code_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO pashu_animals (id, owner_farmer_id, species, name, qr_code_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           owner_farmer_id = excluded.owner_farmer_id,
           species = excluded.species,
           name = excluded.name,
           qr_code_id = excluded.qr_code_id,
-          created_at = excluded.created_at`,
-      args: [id, ownerFarmerId, species, name, qrCodeId, createdAt],
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at`,
+      args: [id, ownerFarmerId, species, name, qrCodeId, createdAt, now],
     });
     const created = await db.execute({
       sql: 'SELECT * FROM pashu_animals WHERE id = ?',
@@ -92,16 +94,32 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
   }
 });
 
-/** GET /api/v1/pashu-health/animals — farmers see own, vets see all. */
+/** GET /api/v1/pashu-health/animals — farmers see own, vets see all.
+ *  Optional `?since=<ms>` returns only rows written after that timestamp. */
 router.get('/', verifySession, requireRole('farmer', 'vet'), async (req, res) => {
   try {
-    const result = req.role === 'vet'
-      ? await db.execute('SELECT * FROM pashu_animals ORDER BY created_at DESC')
-      : await db.execute({
-        sql: 'SELECT * FROM pashu_animals WHERE owner_farmer_id = ? ORDER BY created_at DESC',
-        args: [req.userId],
-      });
-    return res.status(200).json({ animals: result.rows });
+    const since = num(req.query.since, 0);
+    const serverTime = Date.now();
+    let result;
+    if (req.role === 'vet') {
+      result = since > 0
+        ? await db.execute({
+          sql: 'SELECT * FROM pashu_animals WHERE updated_at > ? ORDER BY created_at DESC',
+          args: [since],
+        })
+        : await db.execute('SELECT * FROM pashu_animals ORDER BY created_at DESC');
+    } else {
+      result = since > 0
+        ? await db.execute({
+          sql: 'SELECT * FROM pashu_animals WHERE owner_farmer_id = ? AND updated_at > ? ORDER BY created_at DESC',
+          args: [req.userId, since],
+        })
+        : await db.execute({
+          sql: 'SELECT * FROM pashu_animals WHERE owner_farmer_id = ? ORDER BY created_at DESC',
+          args: [req.userId],
+        });
+    }
+    return res.status(200).json({ animals: result.rows, serverTime });
   } catch (error) {
     console.error('[pashu-health/animals] list failed:', error);
     return res.status(500).json({ error: 'list_failed', message: 'Could not list animals.' });
@@ -162,9 +180,10 @@ router.put('/:id', verifySession, requireRole('farmer', 'vet'), async (req, res)
     await db.execute({
       sql: `UPDATE pashu_animals SET
           owner_farmer_id = ?, species = ?, name = ?, qr_code_id = ?,
-          created_at = COALESCE(?, created_at)
+          created_at = COALESCE(?, created_at),
+          updated_at = ?
         WHERE id = ?`,
-      args: [ownerFarmerId, species, name, qrCodeId, createdAt, id],
+      args: [ownerFarmerId, species, name, qrCodeId, createdAt, Date.now(), id],
     });
     const updated = await db.execute({
       sql: 'SELECT * FROM pashu_animals WHERE id = ?',

@@ -4,6 +4,7 @@ import com.pashurakshak.app.data.local.TursoClient
 import com.pashurakshak.app.data.local.Vaccination
 import com.pashurakshak.app.data.local.long
 import com.pashurakshak.app.data.local.string
+import com.pashurakshak.app.data.sync.SyncEngine
 import tech.turso.libsql.Row
 
 class VaccinationRepository(
@@ -17,6 +18,7 @@ class VaccinationRepository(
             PendingSyncRepository.EntityType.VACCINATION,
             vaccination.id,
         )
+        SyncEngine.requestPush()
     }
 
     private suspend fun insertRow(vaccination: Vaccination) {
@@ -57,11 +59,13 @@ class VaccinationRepository(
             PendingSyncRepository.EntityType.VACCINATION,
             vaccination.id,
         )
+        SyncEngine.requestPush()
     }
 
     suspend fun delete(id: String) {
         db.execute("DELETE FROM vaccinations WHERE id = ?", id)
         pendingSync.enqueueDelete(PendingSyncRepository.EntityType.VACCINATION, id)
+        SyncEngine.requestPush()
     }
 
     /** Insert-if-missing (remote pull) — never enqueue the pulled row for re-upload. */
@@ -69,6 +73,26 @@ class VaccinationRepository(
         val exists = db.query("SELECT id FROM vaccinations WHERE id = ?", vaccination.id) { it[0] }.isNotEmpty()
         if (!exists) {
             runCatching { insertRow(vaccination) }
+        }
+    }
+
+    /** Upsert from a remote pull — updates an existing row without enqueueing it. */
+    suspend fun upsertFromRemote(vaccination: Vaccination) {
+        val existing = getById(vaccination.id)
+        if (existing == null) {
+            runCatching { insertRow(vaccination) }
+        } else if (existing != vaccination) {
+            runCatching {
+                db.execute(
+                    "UPDATE vaccinations SET animal_id = ?, vaccine_name = ?, date_given = ?, " +
+                        "next_due = ? WHERE id = ?",
+                    vaccination.animalId,
+                    vaccination.vaccineName,
+                    vaccination.dateGiven,
+                    vaccination.nextDue,
+                    vaccination.id,
+                )
+            }
         }
     }
 

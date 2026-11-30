@@ -29,11 +29,16 @@ class ReportPushApi(
         data class Failure(val message: String) : PushResult()
     }
 
-    suspend fun pushReport(report: SymptomReport, skipAi: Boolean = false): PushResult =
+    suspend fun pushReport(
+        report: SymptomReport,
+        skipAi: Boolean = false,
+        connectTimeoutMs: Int = 15_000,
+        readTimeoutMs: Int = 30_000,
+    ): PushResult =
         withContext(Dispatchers.IO) {
             try {
                 val payload = buildPayload(report)
-                val response = executePush(payload, skipAi)
+                val response = executePush(payload, skipAi, connectTimeoutMs, readTimeoutMs)
                 val aiAdvisory = response.optString("aiAdvisory").takeIf { it.isNotBlank() }
                 PushResult.Success(aiAdvisory)
             } catch (error: Exception) {
@@ -43,10 +48,20 @@ class ReportPushApi(
         }
 
     /** Blocking — must only be called from Dispatchers.IO. Returns the response JSON. */
-    private fun executePush(payload: JSONObject, skipAi: Boolean): JSONObject {
+    private fun executePush(
+        payload: JSONObject,
+        skipAi: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): JSONObject {
         val sessionToken = currentSessionToken()
         val query = if (skipAi) "?skipAi=1" else ""
-        val connection = open("$baseUrl/api/v1/pashu-health/reports$query", "POST")
+        val connection = open(
+            "$baseUrl/api/v1/pashu-health/reports$query",
+            "POST",
+            connectTimeoutMs,
+            readTimeoutMs,
+        )
         connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("X-App-Key", BuildConfig.APP_API_KEY)
         connection.setRequestProperty("Idempotency-Key", idempotencyKey(payload, skipAi))
@@ -102,11 +117,16 @@ class ReportPushApi(
         put(key, cleanRemoteString(value) ?: JSONObject.NULL)
     }
 
-    private fun open(rawUrl: String, method: String): HttpURLConnection {
+    private fun open(
+        rawUrl: String,
+        method: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): HttpURLConnection {
         val connection = URL(rawUrl).openConnection() as HttpURLConnection
         connection.requestMethod = method
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.instanceFollowRedirects = false
         return connection
     }

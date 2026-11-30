@@ -51,7 +51,7 @@ class MyAnimalsViewModel(
             }
 
             launch {
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
                 runCatching { loadAnimals() }.onSuccess { animals ->
                     _uiState.update { it.copy(isLoading = false, animals = animals) }
                 }
@@ -83,7 +83,6 @@ class MyAnimalsViewModel(
                     qrCodeId = "QR-" + UUID.randomUUID().toString().uppercase(),
                 )
                 animalRepository.insert(animal)
-                runCatching { com.pashurakshak.app.data.sync.RemoteSync.pushAnimal(animal) }
             }.onSuccess {
                 refresh()
             }.onFailure { error ->
@@ -96,7 +95,6 @@ class MyAnimalsViewModel(
         viewModelScope.launch {
             runCatching {
                 animalRepository.delete(id)
-                com.pashurakshak.app.data.sync.RemoteSync.pushAnimalDelete(id)
             }.onSuccess { refresh() }
                 .onFailure { error ->
                     _uiState.update { it.copy(error = error.message ?: "Failed to delete animal") }
@@ -108,7 +106,6 @@ class MyAnimalsViewModel(
         viewModelScope.launch {
             runCatching {
                 animalRepository.update(animal)
-                com.pashurakshak.app.data.sync.RemoteSync.pushAnimal(animal)
             }.onSuccess { refresh() }
                 .onFailure { error ->
                     _uiState.update { it.copy(error = error.message ?: "Failed to update animal") }

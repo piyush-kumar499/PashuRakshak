@@ -10,8 +10,9 @@ import com.pashurakshak.app.data.local.Alert
 import com.pashurakshak.app.data.local.Animal
 import com.pashurakshak.app.data.local.ReportStatus
 import com.pashurakshak.app.data.local.SymptomReport
+import com.pashurakshak.app.data.remote.ReportPushApi
 import com.pashurakshak.app.data.SessionManager
-import com.pashurakshak.app.data.sync.SyncScheduler
+import com.pashurakshak.app.data.sync.SyncEngine
 import com.pashurakshak.app.di.ServiceLocator
 import com.pashurakshak.app.ui.farmer.prettifyStatus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,7 +173,12 @@ class CaseDetailViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingFieldCheck = true) }
             runCatching {
-                reportRepository.update(report.copy(status = newStatus, vetAssessment = assessmentText, synced = false))
+                val updated = report.copy(
+                    status = newStatus,
+                    vetAssessment = assessmentText,
+                    synced = false,
+                )
+                reportRepository.update(updated)
                 // Persist the visit-verification row locally (matched = 1 only when
                 // the QR actually matched this case; otherwise UNVERIFIED, matched = 0).
                 runCatching {
@@ -187,7 +193,21 @@ class CaseDetailViewModel(
                         matched = if (verifiedThisCase) 1 else 0,
                     )
                 }
-                com.pashurakshak.app.data.sync.SyncScheduler.triggerNow(com.pashurakshak.app.di.ServiceLocator.context)
+                // Write-through: push this status change now instead of waiting
+                // for a WorkManager cycle. Keep it pending if the network fails.
+                when (
+                    ServiceLocator.reportPushApi.pushReport(
+                        updated,
+                        skipAi = true,
+                        connectTimeoutMs = 5_000,
+                        readTimeoutMs = 12_000,
+                    )
+                ) {
+                    is ReportPushApi.PushResult.Success ->
+                        reportRepository.update(updated.copy(synced = true))
+                    is ReportPushApi.PushResult.Failure -> SyncEngine.requestPush()
+                }
+                SyncEngine.requestPull()
                 val animalLabel = _uiState.value.animal?.let { "${it.name} (${it.species})" }
                     ?: "Animal ${report.animalId.take(8)}"
                 val statusLabel = prettifyStatus(newStatus.dbValue)
@@ -248,7 +268,23 @@ class CaseDetailViewModel(
                     synced = false,
                 )
                 reportRepository.update(resolved)
-                SyncScheduler.triggerNow(ServiceLocator.context)
+                // Write-through: the farmer's device should see this immediately.
+                when (
+                    ServiceLocator.reportPushApi.pushReport(
+                        resolved,
+                        skipAi = true,
+                        connectTimeoutMs = 5_000,
+                        readTimeoutMs = 12_000,
+                    )
+                ) {
+                    is ReportPushApi.PushResult.Success -> {
+                        reportRepository.update(resolved.copy(synced = true))
+                    }
+                    is ReportPushApi.PushResult.Failure -> {
+                        SyncEngine.requestPush()
+                    }
+                }
+                SyncEngine.requestPull()
                 val animalLabel = state.animal?.let { "${it.name} (${it.species})" }
                     ?: "Animal ${report.animalId.take(8)}"
                 alertRepository.insert(
@@ -471,13 +507,15 @@ class CaseDetailViewModel(
                     if (!matched) {
                         throw IOException("QR code did not match this report — verification failed")
                     }
-                    // Update report status with vet_assessment and assigned_vet_id
+                    // The /visits endpoint already updated the report server-side,
+                    // so this row is synced; mark it so the retry loop does not
+                    // re-push a stale copy, then refresh the authoritative row.
                     reportRepository.update(
                         report.copy(
                             status = ReportStatus.RESOLVED,
                             vetAssessment = assessmentText,
                             assignedVetId = vetId,
-                            synced = false,
+                            synced = true,
                             qrVerified = true,
                             verifiedAt = resolvedAt,
                             verifiedBy = vetId,
@@ -486,7 +524,7 @@ class CaseDetailViewModel(
                             resolutionNote = resolutionNote,
                         )
                     )
-                    SyncScheduler.triggerNow(ServiceLocator.context)
+                    SyncEngine.requestPull(force = true)
                     runCatching {
                         reportRepository.insertVisitVerification(
                             reportId = report.id,

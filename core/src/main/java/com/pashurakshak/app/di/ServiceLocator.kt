@@ -7,12 +7,14 @@ import com.pashurakshak.app.data.AuthRepository
 import com.pashurakshak.app.data.FarmerRepository
 import com.pashurakshak.app.data.PendingSyncRepository
 import com.pashurakshak.app.data.ReportRepository
+import com.pashurakshak.app.data.SyncStateRepository
 import com.pashurakshak.app.data.VaccinationRepository
 import com.pashurakshak.app.data.VetRepository
 import com.pashurakshak.app.data.local.TursoClient
 import com.pashurakshak.app.data.remote.AiRiskApi
 import com.pashurakshak.app.data.remote.B2UploadService
 import com.pashurakshak.app.data.remote.ReportPushApi
+import com.pashurakshak.app.data.sync.SyncEngine
 import com.pashurakshak.app.data.sync.SyncScheduler
 import com.pashurakshak.app.data.sync.SyncStatusHolder
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,7 @@ object ServiceLocator {
         get() = appContext
 
     val pendingSyncRepository: PendingSyncRepository by lazy { PendingSyncRepository(database) }
+    val syncStateRepository: SyncStateRepository by lazy { SyncStateRepository(database) }
     val animalRepository: AnimalRepository by lazy {
         AnimalRepository(database, pendingSyncRepository)
     }
@@ -57,6 +60,7 @@ object ServiceLocator {
      * never read the previous user's animals, reports, photos or cached tokens.
      */
     suspend fun clearLocalData() = withContext(Dispatchers.IO) {
+        runCatching { SyncEngine.reset() }
         runCatching { SyncScheduler.cancel(appContext) }
         runCatching { database.closeAndDelete() }
         runCatching { b2UploadService.clearCachedAuth() }

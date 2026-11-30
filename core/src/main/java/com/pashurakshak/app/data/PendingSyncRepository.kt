@@ -90,6 +90,18 @@ class PendingSyncRepository(private val db: TursoClient) {
             Operation.DELETE.value,
         ) { it }.isNotEmpty()
 
+    /** True when the row has any local change waiting to be pushed. */
+    suspend fun hasPending(entityType: EntityType, entityId: String): Boolean =
+        db.query(
+            """
+            SELECT 1 FROM pending_sync
+            WHERE entity_type = ? AND entity_id = ?
+            LIMIT 1
+            """.trimIndent(),
+            entityType.value,
+            entityId,
+        ) { it }.isNotEmpty()
+
     suspend fun count(): Int =
         db.query("SELECT COUNT(*) FROM pending_sync") { it.int(0) }.firstOrNull() ?: 0
 

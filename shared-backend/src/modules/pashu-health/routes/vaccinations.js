@@ -67,14 +67,15 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
       }
     }
     await db.execute({
-      sql: `INSERT INTO pashu_vaccinations (id, animal_id, vaccine_name, date_given, next_due)
-        VALUES (?, ?, ?, ?, ?)
+      sql: `INSERT INTO pashu_vaccinations (id, animal_id, vaccine_name, date_given, next_due, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           animal_id = excluded.animal_id,
           vaccine_name = excluded.vaccine_name,
           date_given = excluded.date_given,
-          next_due = excluded.next_due`,
-      args: [id, animalId, vaccineName, dateGiven, nextDue],
+          next_due = excluded.next_due,
+          updated_at = excluded.updated_at`,
+      args: [id, animalId, vaccineName, dateGiven, nextDue, Date.now()],
     });
     const created = await db.execute({
       sql: 'SELECT * FROM pashu_vaccinations WHERE id = ?',
@@ -90,19 +91,38 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
   }
 });
 
-/** GET /api/v1/pashu-health/vaccinations — farmers see own animals, vets see all. */
+/** GET /api/v1/pashu-health/vaccinations — farmers see own animals, vets see all.
+ *  Optional `?since=<ms>` returns only rows written after that timestamp. */
 router.get('/', verifySession, requireRole('farmer', 'vet'), async (req, res) => {
   try {
-    const result = req.role === 'vet'
-      ? await db.execute('SELECT * FROM pashu_vaccinations ORDER BY date_given DESC')
-      : await db.execute({
-        sql: `SELECT v.* FROM pashu_vaccinations v
-              JOIN pashu_animals a ON a.id = v.animal_id
-              WHERE a.owner_farmer_id = ?
-              ORDER BY v.date_given DESC`,
-        args: [req.userId],
-      });
-    return res.status(200).json({ vaccinations: result.rows });
+    const since = num(req.query.since, 0);
+    const serverTime = Date.now();
+    let result;
+    if (req.role === 'vet') {
+      result = since > 0
+        ? await db.execute({
+          sql: 'SELECT * FROM pashu_vaccinations WHERE updated_at > ? ORDER BY date_given DESC',
+          args: [since],
+        })
+        : await db.execute('SELECT * FROM pashu_vaccinations ORDER BY date_given DESC');
+    } else {
+      result = since > 0
+        ? await db.execute({
+          sql: `SELECT v.* FROM pashu_vaccinations v
+                JOIN pashu_animals a ON a.id = v.animal_id
+                WHERE a.owner_farmer_id = ? AND v.updated_at > ?
+                ORDER BY v.date_given DESC`,
+          args: [req.userId, since],
+        })
+        : await db.execute({
+          sql: `SELECT v.* FROM pashu_vaccinations v
+                JOIN pashu_animals a ON a.id = v.animal_id
+                WHERE a.owner_farmer_id = ?
+                ORDER BY v.date_given DESC`,
+          args: [req.userId],
+        });
+    }
+    return res.status(200).json({ vaccinations: result.rows, serverTime });
   } catch (error) {
     console.error('[pashu-health/vaccinations] list failed:', error);
     return res.status(500).json({ error: 'list_failed', message: 'Could not list vaccinations.' });

@@ -2,6 +2,30 @@
 
 All notable changes to the PashuRakshak Android apps (farmer and vet).
 
+## [Unreleased]
+
+### Instant, reliable sync
+
+- **Writes now reach the backend immediately.** Adding an animal, recording a
+  vaccination, marking an alert read, submitting a report or a vet changing a
+  case status updates local storage first and then pushes straight to the
+  backend through the app's own fast retry loop — no more waiting up to 15
+  minutes for the periodic sync. A failed push keeps the durable local queue
+  entry and retries after 5 s, 15 s, 45 s, 2 min and 5 min while the app runs.
+- **Report submit is split into a fast write and the AI advisory.** The report
+  is written to the database first (`skipAi`), then the existing AI call fetches
+  the advisory and shows the same summary popup as before. A slow AI response can
+  no longer delay the database write, and both requests are idempotent.
+- **Pulls are event-driven.** App start and network reconnect do a full refresh;
+  coming back to the foreground, FCM "case updated" pushes and post-write
+  refreshes pull only rows changed since the last cursor. The backend now stamps
+  every pashu-health row with `updated_at` and accepts `?since=<ms>`.
+- **Vet status changes notify the farmer.** When a vet changes a case or verifies
+  a visit, the backend sends a data push and the farmer's app refreshes that case
+  immediately instead of waiting for the next cycle.
+- The 15-minute WorkManager job remains as a safety net for when the app process
+  is killed, and now reuses the same push/pull code path.
+
 ## [1.11] - 2026-11-24
 
 ### Visit verification hardening

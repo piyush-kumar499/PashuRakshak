@@ -125,7 +125,7 @@ class ProfileViewModel(
             }
 
             // Newly added animals may only exist after the background pull.
-            runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll() }
+            runCatching { com.pashurakshak.app.data.sync.RemoteSync.pullAll(delta = true) }
             runCatching {
                 animalRepository.getAll().count { it.ownerFarmerId == SessionManager.farmerId }
             }.onSuccess { count ->

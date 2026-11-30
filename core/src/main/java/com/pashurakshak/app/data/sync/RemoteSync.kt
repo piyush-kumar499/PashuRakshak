@@ -39,17 +39,31 @@ object RemoteSync {
     /** Coalesce concurrent pullAll() calls so screens don't stack network storms. */
     private val pullMutex = Mutex()
     private var lastPullAt = 0L
-    private const val PULL_MIN_INTERVAL_MS = 15_000L
+    private const val PULL_MIN_INTERVAL_MS = 5_000L
+
+    private const val KEY_ANIMALS = "animals_since"
+    private const val KEY_VACCINATIONS = "vaccinations_since"
+    private const val KEY_REPORTS = "reports_since"
+    private const val KEY_ALERTS = "alerts_since"
+
+    private fun sinceQuery(since: Long): String = if (since > 0L) "?since=$since" else ""
+
+    private suspend fun rememberCursor(key: String, body: JSONObject) {
+        val serverTime = body.optLong("serverTime", 0L)
+        if (serverTime > 0L) {
+            runCatching { ServiceLocator.syncStateRepository.setLong(key, serverTime) }
+        }
+    }
 
     suspend fun syncAll() {
         if (!SessionManager.isLoggedIn) return
-        pushLocals()
+        pushPending()
         // A push may make the backend assign a vet or change a status, so pull
         // immediately instead of letting the screen-level throttle skip it.
         pullAll(force = true)
     }
 
-    suspend fun pushAnimal(animal: Animal) {
+    suspend fun pushAnimal(animal: Animal): Boolean {
         val pushed = withContext(Dispatchers.IO) {
             postJson(
                 "/api/v1/pashu-health/animals",
@@ -68,9 +82,10 @@ object RemoteSync {
                 animal.id,
             )
         }
+        return pushed
     }
 
-    suspend fun pushVaccination(vaccination: Vaccination) {
+    suspend fun pushVaccination(vaccination: Vaccination): Boolean {
         val pushed = withContext(Dispatchers.IO) {
             postJson(
                 "/api/v1/pashu-health/vaccinations",
@@ -90,9 +105,10 @@ object RemoteSync {
                 vaccination.id,
             )
         }
+        return pushed
     }
 
-    suspend fun pushVaccinationDelete(id: String) {
+    suspend fun pushVaccinationDelete(id: String): Boolean {
         val deleted = withContext(Dispatchers.IO) {
             deleteJson("/api/v1/pashu-health/vaccinations/$id")
         }
@@ -102,9 +118,10 @@ object RemoteSync {
                 id,
             )
         }
+        return deleted
     }
 
-    suspend fun pushAnimalDelete(id: String) {
+    suspend fun pushAnimalDelete(id: String): Boolean {
         val deleted = withContext(Dispatchers.IO) {
             deleteJson("/api/v1/pashu-health/animals/$id")
         }
@@ -114,6 +131,7 @@ object RemoteSync {
                 id,
             )
         }
+        return deleted
     }
 
     private fun deleteJson(path: String): Boolean {
@@ -138,7 +156,7 @@ object RemoteSync {
         }
     }
 
-    suspend fun pushAlert(alert: Alert) {
+    suspend fun pushAlert(alert: Alert): Boolean {
         val pushed = withContext(Dispatchers.IO) {
             postJson(
                 "/api/v1/pashu-health/alerts",
@@ -157,9 +175,10 @@ object RemoteSync {
                 alert.id,
             )
         }
+        return pushed
     }
 
-    suspend fun pushAlertDelete(id: String) {
+    suspend fun pushAlertDelete(id: String): Boolean {
         val deleted = withContext(Dispatchers.IO) {
             deleteJson("/api/v1/pashu-health/alerts/$id")
         }
@@ -169,18 +188,24 @@ object RemoteSync {
                 id,
             )
         }
+        return deleted
     }
 
-    private suspend fun pushLocals() {
-        val uid = SessionManager.uid ?: return
-        val role = SessionManager.role ?: return
+    /**
+     * Push every queued local change once. Returns false when at least one
+     * write failed, so the caller can schedule a fast retry.
+     */
+    suspend fun pushPending(): Boolean {
+        val uid = SessionManager.uid ?: return false
+        val role = SessionManager.role ?: return false
         val pending = ServiceLocator.pendingSyncRepository
         val animals = ServiceLocator.animalRepository
         val vaccinations = ServiceLocator.vaccinationRepository
         val alerts = ServiceLocator.alertRepository
+        var allOk = true
 
         for (item in pending.get(PendingSyncRepository.EntityType.ANIMAL)) {
-            when (item.operation) {
+            val ok = when (item.operation) {
                 PendingSyncRepository.Operation.DELETE -> {
                     pushAnimalDelete(item.entityId)
                 }
@@ -190,11 +215,13 @@ object RemoteSync {
                         (role != SessionManager.Role.VET && animal.ownerFarmerId != uid)
                     ) {
                         pending.remove(PendingSyncRepository.EntityType.ANIMAL, item.entityId)
+                        true
                     } else {
                         pushAnimal(animal)
                     }
                 }
             }
+            allOk = ok && allOk
         }
 
         val ownAnimalIds = runCatching {
@@ -205,7 +232,7 @@ object RemoteSync {
         }.getOrDefault(emptySet())
 
         for (item in pending.get(PendingSyncRepository.EntityType.VACCINATION)) {
-            when (item.operation) {
+            val ok = when (item.operation) {
                 PendingSyncRepository.Operation.DELETE -> {
                     pushVaccinationDelete(item.entityId)
                 }
@@ -218,15 +245,17 @@ object RemoteSync {
                             PendingSyncRepository.EntityType.VACCINATION,
                             item.entityId,
                         )
+                        true
                     } else {
                         pushVaccination(vaccination)
                     }
                 }
             }
+            allOk = ok && allOk
         }
 
         for (item in pending.get(PendingSyncRepository.EntityType.ALERT)) {
-            when (item.operation) {
+            val ok = when (item.operation) {
                 PendingSyncRepository.Operation.DELETE -> {
                     pushAlertDelete(item.entityId)
                 }
@@ -234,39 +263,59 @@ object RemoteSync {
                     val alert = alerts.getById(item.entityId)
                     if (alert == null) {
                         pending.remove(PendingSyncRepository.EntityType.ALERT, item.entityId)
+                        true
                     } else {
                         pushAlert(alert)
                     }
                 }
             }
+            allOk = ok && allOk
         }
+
+        return allOk
     }
 
     /**
      * Pull remote → local. Animals first (FK), then vaccinations/reports/alerts in parallel.
      * Concurrent callers within [PULL_MIN_INTERVAL_MS] share the in-flight pull.
-     * Pass [force] for user-initiated refreshes and post-push reconciliation.
+     *
+     * [force] bypasses the throttle (user-initiated refresh, reconnect, FCM).
+     * [delta] asks only for rows written after the last cursor; a full pull
+     * (delta = false) is used on app start / reconnect so a missed or stale
+     * cursor cannot leave the device with outdated rows.
+     *
+     * Returns true when at least one collection was refreshed successfully.
      */
-    suspend fun pullAll(force: Boolean = false) = withContext(Dispatchers.IO) {
-        pullMutex.withLock {
-            val now = System.currentTimeMillis()
-            if (!force && now - lastPullAt < PULL_MIN_INTERVAL_MS) return@withLock
-            val animalsSucceeded = pullAnimals()
-            val othersSucceeded = coroutineScope {
-                val vaccinations = async { pullVaccinations() }
-                val reports = async { pullReports() }
-                val alerts = async { pullAlerts() }
-                listOf(vaccinations.await(), reports.await(), alerts.await())
-            }
-            // A failed pull must not suppress the next attempt for 15 seconds.
-            if (animalsSucceeded || othersSucceeded.any { it }) {
-                lastPullAt = System.currentTimeMillis()
+    suspend fun pullAll(force: Boolean = false, delta: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            pullMutex.withLock {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastPullAt < PULL_MIN_INTERVAL_MS) return@withLock false
+
+                val state = ServiceLocator.syncStateRepository
+                val animalsSince = if (delta) state.getLong(KEY_ANIMALS) else 0L
+                val vaccinationsSince = if (delta) state.getLong(KEY_VACCINATIONS) else 0L
+                val reportsSince = if (delta) state.getLong(KEY_REPORTS) else 0L
+                val alertsSince = if (delta) state.getLong(KEY_ALERTS) else 0L
+
+                val animalsSucceeded = pullAnimals(animalsSince)
+                val othersSucceeded = coroutineScope {
+                    val vaccinations = async { pullVaccinations(vaccinationsSince) }
+                    val reports = async { pullReports(reportsSince) }
+                    val alerts = async { pullAlerts(alertsSince) }
+                    listOf(vaccinations.await(), reports.await(), alerts.await())
+                }
+                val anySuccess = animalsSucceeded || othersSucceeded.any { it }
+                // A failed pull must not suppress the next attempt for 5 seconds.
+                if (anySuccess) {
+                    lastPullAt = System.currentTimeMillis()
+                }
+                anySuccess
             }
         }
-    }
 
-    private suspend fun pullAnimals(): Boolean {
-        val body = getJson("/api/v1/pashu-health/animals") ?: return false
+    private suspend fun pullAnimals(since: Long): Boolean {
+        val body = getJson("/api/v1/pashu-health/animals${sinceQuery(since)}") ?: return false
         val array = body.optJSONArray("animals") ?: JSONArray()
         val animals = ServiceLocator.animalRepository
         val uid = SessionManager.uid ?: return false
@@ -275,7 +324,7 @@ object RemoteSync {
             val row = array.getJSONObject(i)
             val id = row.optString("id")
             if (id.isBlank() || (!isVet && row.optString("owner_farmer_id") != uid)) continue
-            if (ServiceLocator.pendingSyncRepository.isDeletePending(
+            if (ServiceLocator.pendingSyncRepository.hasPending(
                     PendingSyncRepository.EntityType.ANIMAL,
                     id,
                 )
@@ -283,7 +332,7 @@ object RemoteSync {
                 continue
             }
             runCatching {
-                animals.insertIfAbsent(
+                animals.upsertFromRemote(
                     Animal(
                         id = id,
                         ownerFarmerId = row.optCleanString("owner_farmer_id").orEmpty(),
@@ -295,11 +344,12 @@ object RemoteSync {
                 )
             }.onFailure { Log.w(TAG, "animal pull row failed: ${it.message}") }
         }
+        rememberCursor(KEY_ANIMALS, body)
         return true
     }
 
-    private suspend fun pullVaccinations(): Boolean {
-        val body = getJson("/api/v1/pashu-health/vaccinations") ?: return false
+    private suspend fun pullVaccinations(since: Long): Boolean {
+        val body = getJson("/api/v1/pashu-health/vaccinations${sinceQuery(since)}") ?: return false
         val array = body.optJSONArray("vaccinations") ?: JSONArray()
         val repo = ServiceLocator.vaccinationRepository
         val isVet = SessionManager.role == SessionManager.Role.VET
@@ -313,7 +363,7 @@ object RemoteSync {
             val row = array.getJSONObject(i)
             val id = row.optString("id")
             if (id.isBlank() || (!isVet && row.optString("animal_id") !in ownedAnimalIds)) continue
-            if (ServiceLocator.pendingSyncRepository.isDeletePending(
+            if (ServiceLocator.pendingSyncRepository.hasPending(
                     PendingSyncRepository.EntityType.VACCINATION,
                     id,
                 )
@@ -321,7 +371,7 @@ object RemoteSync {
                 continue
             }
             runCatching {
-                repo.insertIfAbsent(
+                repo.upsertFromRemote(
                     Vaccination(
                         id = id,
                         animalId = row.optCleanString("animal_id").orEmpty(),
@@ -332,11 +382,12 @@ object RemoteSync {
                 )
             }.onFailure { Log.w(TAG, "vaccination pull row failed: ${it.message}") }
         }
+        rememberCursor(KEY_VACCINATIONS, body)
         return true
     }
 
-    private suspend fun pullReports(): Boolean {
-        val body = getJson("/api/v1/pashu-health/reports") ?: return false
+    private suspend fun pullReports(since: Long): Boolean {
+        val body = getJson("/api/v1/pashu-health/reports${sinceQuery(since)}") ?: return false
         val array = body.optJSONArray("reports") ?: JSONArray()
         val repo = ServiceLocator.reportRepository
         val uid = SessionManager.uid ?: return false
@@ -407,11 +458,12 @@ object RemoteSync {
                 )
             }.onFailure { Log.w(TAG, "report pull row failed: ${it.message}") }
         }
+        rememberCursor(KEY_REPORTS, body)
         return true
     }
 
-    private suspend fun pullAlerts(): Boolean {
-        val body = getJson("/api/v1/pashu-health/alerts") ?: return false
+    private suspend fun pullAlerts(since: Long): Boolean {
+        val body = getJson("/api/v1/pashu-health/alerts${sinceQuery(since)}") ?: return false
         val array = body.optJSONArray("alerts") ?: JSONArray()
         val repo = ServiceLocator.alertRepository
         val uid = SessionManager.uid ?: return false
@@ -425,7 +477,7 @@ object RemoteSync {
             val recipientMatches = recipientRole.equals(roleValue, ignoreCase = true) &&
                 (recipientId == uid || (role == SessionManager.Role.VET && recipientId == ALL_VETS))
             if (id.isBlank() || !recipientMatches) continue
-            if (ServiceLocator.pendingSyncRepository.isDeletePending(
+            if (ServiceLocator.pendingSyncRepository.hasPending(
                     PendingSyncRepository.EntityType.ALERT,
                     id,
                 )
@@ -433,7 +485,7 @@ object RemoteSync {
                 continue
             }
             runCatching {
-                repo.insertIfAbsent(
+                repo.upsertFromRemote(
                     Alert(
                         id = id,
                         recipientRole = recipientRole,
@@ -445,6 +497,7 @@ object RemoteSync {
                 )
             }.onFailure { Log.w(TAG, "alert pull row failed: ${it.message}") }
         }
+        rememberCursor(KEY_ALERTS, body)
         return true
     }
 

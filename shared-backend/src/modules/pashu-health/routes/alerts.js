@@ -109,15 +109,16 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
     }
 
     await db.execute({
-      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO pashu_alerts (id, recipient_role, recipient_id, message, read, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           recipient_role = excluded.recipient_role,
           recipient_id = excluded.recipient_id,
           message = excluded.message,
           read = excluded.read,
-          created_at = excluded.created_at`,
-      args: [id, recipientRole, recipientId, message, read, createdAt],
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at`,
+      args: [id, recipientRole, recipientId, message, read, createdAt, Date.now()],
     });
     const created = await db.execute({
       sql: 'SELECT * FROM pashu_alerts WHERE id = ?',
@@ -130,23 +131,44 @@ router.post('/', verifySession, requireRole('farmer', 'vet'), async (req, res) =
   }
 });
 
-/** GET /api/v1/pashu-health/alerts — only alerts addressed to this session. */
+/** GET /api/v1/pashu-health/alerts — only alerts addressed to this session.
+ *  Optional `?since=<ms>` returns only alerts written after that timestamp. */
 router.get('/', verifySession, requireRole('farmer', 'vet'), async (req, res) => {
   try {
-    const result = req.role === 'vet'
-      ? await db.execute({
-        sql: `SELECT * FROM pashu_alerts
-              WHERE recipient_role = 'vet' AND (recipient_id = ? OR recipient_id = ?)
-              ORDER BY created_at DESC`,
-        args: [req.userId, ALL_VETS],
-      })
-      : await db.execute({
-        sql: `SELECT * FROM pashu_alerts
-              WHERE recipient_role = 'farmer' AND recipient_id = ?
-              ORDER BY created_at DESC`,
-        args: [req.userId],
-      });
-    return res.status(200).json({ alerts: result.rows });
+    const since = num(req.query.since, 0);
+    const serverTime = Date.now();
+    let result;
+    if (req.role === 'vet') {
+      result = since > 0
+        ? await db.execute({
+          sql: `SELECT * FROM pashu_alerts
+                WHERE recipient_role = 'vet' AND (recipient_id = ? OR recipient_id = ?)
+                  AND updated_at > ?
+                ORDER BY created_at DESC`,
+          args: [req.userId, ALL_VETS, since],
+        })
+        : await db.execute({
+          sql: `SELECT * FROM pashu_alerts
+                WHERE recipient_role = 'vet' AND (recipient_id = ? OR recipient_id = ?)
+                ORDER BY created_at DESC`,
+          args: [req.userId, ALL_VETS],
+        });
+    } else {
+      result = since > 0
+        ? await db.execute({
+          sql: `SELECT * FROM pashu_alerts
+                WHERE recipient_role = 'farmer' AND recipient_id = ? AND updated_at > ?
+                ORDER BY created_at DESC`,
+          args: [req.userId, since],
+        })
+        : await db.execute({
+          sql: `SELECT * FROM pashu_alerts
+                WHERE recipient_role = 'farmer' AND recipient_id = ?
+                ORDER BY created_at DESC`,
+          args: [req.userId],
+        });
+    }
+    return res.status(200).json({ alerts: result.rows, serverTime });
   } catch (error) {
     console.error('[pashu-health/alerts] list failed:', error);
     return res.status(500).json({ error: 'list_failed', message: 'Could not list alerts.' });
@@ -190,8 +212,8 @@ router.put('/:id', verifySession, requireRole('farmer', 'vet'), async (req, res)
     const read = body.read === undefined ? row.read : toDbRead(body.read);
 
     await db.execute({
-      sql: 'UPDATE pashu_alerts SET read = ? WHERE id = ?',
-      args: [read, id],
+      sql: 'UPDATE pashu_alerts SET read = ?, updated_at = ? WHERE id = ?',
+      args: [read, Date.now(), id],
     });
     const updated = await db.execute({
       sql: 'SELECT * FROM pashu_alerts WHERE id = ?',

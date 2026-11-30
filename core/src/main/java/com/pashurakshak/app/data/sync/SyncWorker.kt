@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.pashurakshak.app.data.remote.B2UploadService
-import com.pashurakshak.app.data.remote.ReportPushApi
 import com.pashurakshak.app.di.ServiceLocator
 
 /**
@@ -69,27 +68,25 @@ class SyncWorker(
                 }
             }
 
-            // Phase 2: push unsynced reports to backend (photo URL now included).
-            val pending = reportRepository.getUnsyncedReports()
-            for (report in pending) {
-                when (val push = reportPushApi.pushReport(report)) {
-                    is ReportPushApi.PushResult.Success -> {
-                        reportRepository.update(report.copy(synced = true))
-                    }
-                    is ReportPushApi.PushResult.Failure -> {
-                        // Leave synced=0 — retried next cycle.
-                        Log.w(TAG, "Push failed for ${report.id}: ${push.message}")
-                    }
-                }
-            }
+            // Phase 2: push everything still pending — animals, vaccinations,
+            // alerts and unsynced reports — through the same fast path the UI uses.
+            runCatching { com.pashurakshak.app.data.sync.SyncEngine.pushPendingOnce() }
+                .onFailure { Log.w(TAG, "Pending push failed: ${it.message}") }
 
-            // Phase 3: push animals/vaccinations/alerts and pull remote → local.
-            runCatching { com.pashurakshak.app.data.sync.RemoteSync.syncAll() }
+            // Phase 3: refresh local rows. Delta pull keeps the cycle small; a
+            // full pull runs on app start / reconnect to reconcile deletes.
+            runCatching {
+                com.pashurakshak.app.data.sync.SyncEngine.pullOnce(
+                    force = true,
+                    delta = true,
+                )
+            }
             val remaining = reportRepository.countUnsyncedReports() +
                 ServiceLocator.pendingSyncRepository.count()
             SyncStatusHolder.onCycleCompleted(remaining = remaining)
-            // Success even with leftovers: failures stay queued and are retried by the
-            // periodic work / next reconnect, not by hammering WorkManager retries.
+            // Success even with leftovers: failures stay queued and are retried by
+            // the in-process retry loop / next reconnect, not by hammering
+            // WorkManager retries.
             Result.success()
         } catch (error: Throwable) {
             Log.e(TAG, "Sync cycle failed", error)

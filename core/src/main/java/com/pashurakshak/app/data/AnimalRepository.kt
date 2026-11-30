@@ -4,6 +4,7 @@ import com.pashurakshak.app.data.local.Animal
 import com.pashurakshak.app.data.local.TursoClient
 import com.pashurakshak.app.data.local.long
 import com.pashurakshak.app.data.local.string
+import com.pashurakshak.app.data.sync.SyncEngine
 import tech.turso.libsql.Row
 
 class AnimalRepository(
@@ -14,6 +15,7 @@ class AnimalRepository(
     suspend fun insert(animal: Animal) {
         insertRow(animal)
         pendingSync.enqueueUpsert(PendingSyncRepository.EntityType.ANIMAL, animal.id)
+        SyncEngine.requestPush()
     }
 
     private suspend fun insertRow(animal: Animal) {
@@ -50,11 +52,13 @@ class AnimalRepository(
             animal.id,
         )
         pendingSync.enqueueUpsert(PendingSyncRepository.EntityType.ANIMAL, animal.id)
+        SyncEngine.requestPush()
     }
 
     suspend fun delete(id: String) {
         db.execute("DELETE FROM animals WHERE id = ?", id)
         pendingSync.enqueueDelete(PendingSyncRepository.EntityType.ANIMAL, id)
+        SyncEngine.requestPush()
     }
 
     /** Insert-if-missing (remote pull) — never enqueue the pulled row for re-upload. */
@@ -62,6 +66,27 @@ class AnimalRepository(
         val exists = db.query("SELECT id FROM animals WHERE id = ?", animal.id) { it[0] }.isNotEmpty()
         if (!exists) {
             runCatching { insertRow(animal) }
+        }
+    }
+
+    /** Upsert from a remote pull — updates an existing row without enqueueing it. */
+    suspend fun upsertFromRemote(animal: Animal) {
+        val existing = getById(animal.id)
+        if (existing == null) {
+            runCatching { insertRow(animal) }
+        } else if (existing != animal) {
+            runCatching {
+                db.execute(
+                    "UPDATE animals SET owner_farmer_id = ?, species = ?, name = ?, " +
+                        "qr_code_id = ?, created_at = ? WHERE id = ?",
+                    animal.ownerFarmerId,
+                    animal.species,
+                    animal.name,
+                    animal.qrCodeId,
+                    animal.createdAt,
+                    animal.id,
+                )
+            }
         }
     }
 
