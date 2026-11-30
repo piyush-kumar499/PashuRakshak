@@ -2,7 +2,7 @@
 
 All notable changes to the PashuRakshak Android apps (farmer and vet).
 
-## [Unreleased]
+## [1.12] - 2026-11-30
 
 ### Instant, reliable sync
 
