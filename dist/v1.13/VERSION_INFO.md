@@ -4,8 +4,8 @@
 |---|---|
 | Version name | 1.13 |
 | Version code | 14 |
-| Build date | 2026-11-30 18:26:51 +05:30 |
-| Git commit | 7efcdd0 (main) |
+| Build date | 2026-11-30 19:17:01 +05:30 |
+| Git commit | c8a7294 (main) |
 | Signing key | PashuRakshak release keystore |
 | Signing cert SHA-256 | 4c22286b58b4cde8e7fbba742bdf2f6ffdc78c0d4ddd7d1728843d665d276ee4 |
 
