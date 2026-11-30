@@ -2,6 +2,30 @@
 
 All notable changes to the PashuRakshak Android apps (farmer and vet).
 
+## [1.13] - 2026-11-30
+
+### Sync that stops failing silently
+
+- **Expired or rejected sessions now recover instead of retrying forever.**
+  Previously a stored token the backend no longer accepted made every background
+  push fail while the app carried on with local data, so writes looked saved but
+  never reached the database. The app now drops the dead token, explains why, and
+  takes the user back to sign-in. Local rows and the pending queue are kept, so
+  signing in with the same account flushes everything immediately.
+- **A sleeping backend no longer looks like a lost write.** Network calls now wait
+  through Render's free-instance cold start (15 s connect / 75 s read, with a second
+  attempt up to 90 s on timeouts and 5xx), and the app pre-wakes the backend when it
+  starts or returns to the foreground. Failed wake-ups are retried instead of being
+  remembered as a success.
+- **The sync banner shows the real state.** Pending changes, the last actual error
+  (timeout, offline, HTTP status) and tap-to-retry; it clears the moment the queue
+  is empty. It is hidden on the sign-in screen.
+- **Signing back in pushes immediately** instead of waiting for the next resume,
+  and an expired-token restart preserves queued rows for the same account while a
+  different account still wipes the previous user's data.
+- Report submit still writes the report first (`skipAi`) and then fetches the AI
+  advisory for the same popup, so a slow AI response never delays the database.
+
 ## [1.12] - 2026-11-30
 
 ### Instant, reliable sync

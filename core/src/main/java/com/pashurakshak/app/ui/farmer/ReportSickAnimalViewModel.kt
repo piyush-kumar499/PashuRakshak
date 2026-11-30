@@ -271,33 +271,20 @@ class ReportSickAnimalViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, error = null, aiAdvisory = null) }
-            // Always run the AI analysis first so the submitted score reflects BOTH
-            // the rule-based system and the AI's disease analysis. If the farmer
-            // already analyzed, reuse that result.
-            var effectiveState = _uiState.value
-            if (effectiveState.aiScore == null &&
-                (effectiveState.selectedSymptoms.isNotEmpty() ||
-                    effectiveState.diseaseDescription.isNotBlank() ||
-                    effectiveState.customDiseaseText.isNotBlank())
-            ) {
-                performAiAnalysis()
-                effectiveState = _uiState.value
-            }
             runCatching {
-                val symptoms = Symptom.entries.filter { it in effectiveState.selectedSymptoms }
-                val symptomLabels = symptoms.map { it.label }.map { label ->
-                    if (label == Symptom.OTHER.label && effectiveState.customDiseaseText.isNotBlank()) {
-                        effectiveState.customDiseaseText.trim()
+                val symptoms = Symptom.entries.filter { it in state.selectedSymptoms }
+                val symptomLabels = symptoms.map { symptom ->
+                    if (symptom == Symptom.OTHER && state.customDiseaseText.isNotBlank()) {
+                        state.customDiseaseText.trim()
                     } else {
-                        label
+                        symptom.label
                     }
                 }
-                val riskScore = effectiveState.riskScore
-                val breakdown = buildMap {
+                val ruleScore = calculateRiskScore(symptoms)
+                val ruleBreakdown = buildMap {
                     symptoms.forEach { put(it.label, it.basePoints) }
                     val bonus = 10 * (symptoms.size - 1)
                     if (bonus > 0) put("multiple_symptoms", bonus)
-                    effectiveState.aiScore?.let { put("ai_score", it) }
                 }
                 val animal = state.animals.firstOrNull { it.id == animalId }
                 val animalLabel = animal?.let { "${it.name} (${it.species})" } ?: "animal"
@@ -309,77 +296,126 @@ class ReportSickAnimalViewModel(
                     photoRemoteUrl = null,
                     latitude = latitude,
                     longitude = longitude,
-                    riskScore = riskScore,
-                    riskBreakdown = breakdown,
+                    riskScore = ruleScore,
+                    riskBreakdown = ruleBreakdown,
                     status = ReportStatus.REPORTED,
                     synced = false,
                     village = village,
                     diseaseDescription = state.diseaseDescription.ifBlank { state.customDiseaseText },
                 )
                 val reportId = report.id
+
+                // 1) Local write, then an immediate write-through to the backend.
+                //    This happens BEFORE the AI call: a slow/hanging AI response
+                //    can no longer keep the report out of the database. The first
+                //    attempt is short so the screen stays responsive; if the
+                //    backend is cold, the queue retries in the background with a
+                //    much longer timeout.
                 reportRepository.insert(report)
-                // 1) Write-through: get the report into the database immediately.
-                //    The AI advisory is slow, so it must never gate the DB write.
-                //    This runs before the local alert inserts: those enqueue work
-                //    for the sync engine, which would otherwise push the same
-                //    report a second time in parallel.
                 val fastPush = ServiceLocator.reportPushApi.pushReport(
                     report,
                     skipAi = true,
-                    connectTimeoutMs = 5_000,
-                    readTimeoutMs = 12_000,
+                    connectTimeoutMs = 10_000,
+                    readTimeoutMs = 25_000,
                 )
-                val persisted = fastPush is ReportPushApi.PushResult.Success
+                var persisted = fastPush is ReportPushApi.PushResult.Success
                 if (persisted) {
                     reportRepository.update(report.copy(synced = true))
                 }
+
+                // 2) Local alerts for the farmer/vet screens.
                 runCatching {
                     alertRepository.insert(
                         Alert(
                             recipientRole = "farmer",
                             recipientId = farmerId,
-                            message = "Report submitted for $animalLabel (risk $riskScore). " +
+                            message = "Report submitted for $animalLabel (risk $ruleScore). " +
                                 "A vet will review it.",
                         ),
                     )
-                    if (riskScore >= 60) {
+                    if (ruleScore >= 60) {
                         alertRepository.insert(
                             Alert(
                                 recipientRole = "vet",
                                 recipientId = "all-vets",
-                                message = "New high-risk case: $animalLabel — risk score $riskScore.",
+                                message = "New high-risk case: $animalLabel — risk score $ruleScore.",
                             ),
                         )
                     }
                 }
 
-                // 2) Generate the AI advisory and show the same popup as before.
-                val pushResult = ServiceLocator.reportPushApi.pushReport(
-                    report.copy(synced = persisted),
+                // 3) AI analysis, then the final upsert + advisory for the popup.
+                var effectiveState = _uiState.value
+                if (effectiveState.aiScore == null &&
+                    (effectiveState.selectedSymptoms.isNotEmpty() ||
+                        effectiveState.diseaseDescription.isNotBlank() ||
+                        effectiveState.customDiseaseText.isNotBlank())
+                ) {
+                    performAiAnalysis()
+                    effectiveState = _uiState.value
+                }
+                val finalBreakdown = buildMap {
+                    symptoms.forEach { put(it.label, it.basePoints) }
+                    val bonus = 10 * (symptoms.size - 1)
+                    if (bonus > 0) put("multiple_symptoms", bonus)
+                    effectiveState.aiScore?.let { put("ai_score", it) }
+                }
+                val finalReport = report.copy(
+                    riskScore = effectiveState.riskScore,
+                    riskBreakdown = finalBreakdown,
+                    synced = persisted,
                 )
+                if (finalReport.riskScore != report.riskScore ||
+                    finalReport.riskBreakdown != report.riskBreakdown
+                ) {
+                    reportRepository.update(finalReport)
+                }
+
+                // 4) The AI push is idempotent and upserts the same row again, so
+                //    it also recovers the write if the fast push above failed.
+                val pushResult = ServiceLocator.reportPushApi.pushReport(finalReport)
                 when (pushResult) {
                     is ReportPushApi.PushResult.Success -> {
                         val aiAdvisory = pushResult.aiAdvisory
                         reportRepository.update(
-                            report.copy(synced = true, aiAdvisory = aiAdvisory),
+                            finalReport.copy(synced = true, aiAdvisory = aiAdvisory),
                         )
+                        persisted = true
                         // Pick up the server's vet assignment / risk category.
                         SyncEngine.requestPull()
-                        _uiState.update { it.copy(isSubmitting = false, submitted = true, aiAdvisory = aiAdvisory, lastReportId = reportId, lastQrCodeId = report.qrCodeId) }
+                        _uiState.update {
+                            it.copy(
+                                isSubmitting = false,
+                                submitted = true,
+                                aiAdvisory = aiAdvisory,
+                                lastReportId = reportId,
+                                lastQrCodeId = report.qrCodeId,
+                            )
+                        }
                     }
                     is ReportPushApi.PushResult.Failure -> {
-                        if (!persisted) {
-                            // Keep the report queued for the fast retry loop.
-                            SyncEngine.requestPush()
+                        // The report is saved on this phone; the queue keeps
+                        // retrying (including a long timeout for a cold backend).
+                        SyncEngine.requestPush()
+                        _uiState.update {
+                            it.copy(
+                                isSubmitting = false,
+                                submitted = true,
+                                aiAdvisory = null,
+                                lastReportId = reportId,
+                                lastQrCodeId = report.qrCodeId,
+                            )
                         }
-                        _uiState.update { it.copy(isSubmitting = false, submitted = true, aiAdvisory = null, lastReportId = reportId, lastQrCodeId = report.qrCodeId) }
                     }
                 }
             }.onFailure { error ->
                 // The local row (if inserted) stays queued; retry immediately.
                 SyncEngine.requestPush()
                 _uiState.update {
-                    it.copy(isSubmitting = false, error = error.message ?: "Failed to submit report")
+                    it.copy(
+                        isSubmitting = false,
+                        error = error.message ?: "Failed to submit report",
+                    )
                 }
             }
         }

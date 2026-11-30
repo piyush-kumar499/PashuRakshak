@@ -26,14 +26,15 @@ class ReportPushApi(
 
     sealed class PushResult {
         data class Success(val aiAdvisory: String?) : PushResult()
-        data class Failure(val message: String) : PushResult()
+        /** [code] is the HTTP status when the backend answered, null on transport failure. */
+        data class Failure(val message: String, val code: Int? = null) : PushResult()
     }
 
     suspend fun pushReport(
         report: SymptomReport,
         skipAi: Boolean = false,
         connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 30_000,
+        readTimeoutMs: Int = 75_000,
     ): PushResult =
         withContext(Dispatchers.IO) {
             try {
@@ -43,7 +44,10 @@ class ReportPushApi(
                 PushResult.Success(aiAdvisory)
             } catch (error: Exception) {
                 Log.e(TAG, "Report push failed: ${error.message}", error)
-                PushResult.Failure(error.message ?: "Push failed")
+                PushResult.Failure(
+                    message = error.message ?: "Push failed",
+                    code = (error as? PushHttpException)?.code,
+                )
             }
         }
 

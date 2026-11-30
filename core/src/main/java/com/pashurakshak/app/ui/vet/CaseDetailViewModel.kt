@@ -199,8 +199,8 @@ class CaseDetailViewModel(
                     ServiceLocator.reportPushApi.pushReport(
                         updated,
                         skipAi = true,
-                        connectTimeoutMs = 5_000,
-                        readTimeoutMs = 12_000,
+                        connectTimeoutMs = 15_000,
+                        readTimeoutMs = 75_000,
                     )
                 ) {
                     is ReportPushApi.PushResult.Success ->
@@ -273,8 +273,8 @@ class CaseDetailViewModel(
                     ServiceLocator.reportPushApi.pushReport(
                         resolved,
                         skipAi = true,
-                        connectTimeoutMs = 5_000,
-                        readTimeoutMs = 12_000,
+                        connectTimeoutMs = 15_000,
+                        readTimeoutMs = 75_000,
                     )
                 ) {
                     is ReportPushApi.PushResult.Success -> {

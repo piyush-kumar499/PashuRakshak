@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -22,6 +23,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pashurakshak.app.data.SessionManager
+import com.pashurakshak.app.data.sync.SyncStatusHolder
 import com.pashurakshak.app.navigation.Screen
 import com.pashurakshak.app.notifications.AppNotifications
 import com.pashurakshak.app.ui.FarmerHomeScreen
@@ -103,6 +105,19 @@ fun AppNavHost(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    val syncStatus by SyncStatusHolder.status.collectAsStateWithLifecycle()
+
+    // A rejected/expired token drops the credentials in SyncEngine. Move the
+    // user to the login screen instead of leaving them on a screen where every
+    // change silently stays local.
+    LaunchedEffect(syncStatus.sessionInvalid) {
+        if (syncStatus.sessionInvalid && currentRoute != Screen.Login.route) {
+            navController.navigate(Screen.Login.route) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier

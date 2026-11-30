@@ -21,7 +21,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Bidirectional sync with shared-backend (Render):
@@ -40,6 +43,30 @@ object RemoteSync {
     private val pullMutex = Mutex()
     private var lastPullAt = 0L
     private const val PULL_MIN_INTERVAL_MS = 5_000L
+
+    /**
+     * Render's free instance sleeps after ~15 minutes idle and then answers only
+     * after a 30–60 s cold start. The previous 8 s/15 s timeouts guaranteed that
+     * the first write after a pause ALWAYS failed, which looked like
+     * "changes never reach the database". Background calls now wait long enough
+     * for the instance to wake up, and the app pre-wakes it on launch.
+     */
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 75_000
+    private const val RETRY_READ_TIMEOUT_MS = 90_000
+
+    private val lastBackendContactAt = AtomicLong(0L)
+    private val warmUpMutex = Mutex()
+
+    /** Last transport/HTTP failure, surfaced by the sync banner. */
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    /** True when the backend rejected the stored session token (HTTP 401). */
+    @Volatile
+    var lastUnauthorized: Boolean = false
+        private set
 
     private const val KEY_ANIMALS = "animals_since"
     private const val KEY_VACCINATIONS = "vaccinations_since"
@@ -61,6 +88,50 @@ object RemoteSync {
         // A push may make the backend assign a vet or change a status, so pull
         // immediately instead of letting the screen-level throttle skip it.
         pullAll(force = true)
+    }
+
+    /**
+     * Wake a sleeping Render instance before the user needs it.
+     *
+     * Called when the app opens/returns to the foreground. The request has a
+     * long read timeout, so it also succeeds (slowly) on a cold instance, and
+     * the next real write is served by an already-warm process.
+     *
+     * Returns true when the backend answered. Throttled by [maxAgeMs] so rapid
+     * foreground/background switching does not spam the network.
+     */
+    suspend fun warmUp(maxAgeMs: Long = 3 * 60 * 1000L): Boolean = warmUpMutex.withLock {
+        val now = System.currentTimeMillis()
+        val last = lastBackendContactAt.get()
+        if (last > 0L && now - last < maxAgeMs) return@withLock true
+        withContext(Dispatchers.IO) {
+            try {
+                val connection = open(
+                    "$baseUrl/health",
+                    "GET",
+                    CONNECT_TIMEOUT_MS,
+                    RETRY_READ_TIMEOUT_MS,
+                )
+                try {
+                    val code = connection.responseCode
+                    if (code in 200..299) {
+                        lastBackendContactAt.set(System.currentTimeMillis())
+                        true
+                    } else {
+                        // Do not treat a failed wake-up as "recently contacted";
+                        // the next launch/foreground should try again right away.
+                        lastBackendContactAt.set(0L)
+                        false
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (error: Exception) {
+                lastBackendContactAt.set(0L)
+                Log.w(TAG, "Backend warm-up failed: ${error.message}")
+                false
+            }
+        }
     }
 
     suspend fun pushAnimal(animal: Animal): Boolean {
@@ -136,24 +207,7 @@ object RemoteSync {
 
     private fun deleteJson(path: String): Boolean {
         if (baseUrl.isBlank() || !SessionManager.isLoggedIn) return false
-        return try {
-            val connection = open("$baseUrl$path", "DELETE")
-            try {
-                connection.applyAuth()
-                connection.doOutput = true
-                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
-                readJson(connection)
-            } finally {
-                connection.disconnect()
-            }
-            true
-        } catch (error: Exception) {
-            // A 404 means the row is already gone on the server; treat it as done
-            // so a delete cannot stay stuck in the pending queue forever.
-            if (error.message?.contains("HTTP 404") == true) return true
-            Log.w(TAG, "DELETE $path failed: ${error.message}")
-            false
-        }
+        return requestWithRetry("DELETE", path, null)
     }
 
     suspend fun pushAlert(alert: Alert): Boolean {
@@ -203,6 +257,9 @@ object RemoteSync {
         val vaccinations = ServiceLocator.vaccinationRepository
         val alerts = ServiceLocator.alertRepository
         var allOk = true
+
+        lastError = null
+        lastUnauthorized = false
 
         for (item in pending.get(PendingSyncRepository.EntityType.ANIMAL)) {
             val ok = when (item.operation) {
@@ -507,10 +564,13 @@ object RemoteSync {
     private fun getJson(path: String): JSONObject? {
         if (baseUrl.isBlank() || !SessionManager.isLoggedIn) return null
         return try {
-            val connection = open("$baseUrl$path", "GET")
+            val connection = open("$baseUrl$path", "GET", CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
             connection.applyAuth()
-            readJson(connection)
+            val body = readJson(connection)
+            lastBackendContactAt.set(System.currentTimeMillis())
+            body
         } catch (error: Exception) {
+            recordFailure(error)
             Log.w(TAG, "GET $path failed: ${error.message}")
             null
         }
@@ -518,27 +578,93 @@ object RemoteSync {
 
     private fun postJson(path: String, payload: JSONObject): Boolean {
         if (baseUrl.isBlank() || !SessionManager.isLoggedIn) return false
-        return try {
-            val connection = open("$baseUrl$path", "POST")
+        return requestWithRetry("POST", path, payload)
+    }
+
+    /**
+     * Runs a write with two increasingly patient attempts.
+     *
+     * Attempt 1 uses the normal timeout. If it fails on a transport error or a
+     * 5xx (typical Render cold start / flaky mobile data), attempt 2 waits up
+     * to [RETRY_READ_TIMEOUT_MS] — the request sits in Render's proxy queue
+     * while the instance boots and then completes. The call is already on a
+     * background dispatcher, so the user never waits on this.
+     *
+     * 4xx answers are definitive (bad token, validation) and are not retried;
+     * they are recorded so the banner can show the real cause.
+     */
+    private fun requestWithRetry(
+        method: String,
+        path: String,
+        payload: JSONObject?,
+    ): Boolean {
+        var lastFailure: Exception? = null
+        for (attempt in 0..1) {
             try {
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.applyAuth()
-                connection.setRequestProperty(
-                    "Idempotency-Key",
-                    payload.optString("id") + ":" + payload.toString().hashCode().toString(16),
+                val connection = open(
+                    "$baseUrl$path",
+                    method,
+                    CONNECT_TIMEOUT_MS,
+                    if (attempt == 0) READ_TIMEOUT_MS else RETRY_READ_TIMEOUT_MS,
                 )
-                connection.doOutput = true
-                connection.outputStream.use {
-                    it.write(payload.toString().toByteArray(Charsets.UTF_8))
+                try {
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.applyAuth()
+                    if (method == "POST" && payload != null) {
+                        connection.setRequestProperty(
+                            "Idempotency-Key",
+                            payload.optString("id") + ":" +
+                                payload.toString().hashCode().toString(16),
+                        )
+                    }
+                    connection.doOutput = true
+                    connection.outputStream.use {
+                        it.write((payload?.toString() ?: "{}").toByteArray(Charsets.UTF_8))
+                    }
+                    readJson(connection)
+                    lastBackendContactAt.set(System.currentTimeMillis())
+                    return true
+                } finally {
+                    connection.disconnect()
                 }
-                readJson(connection)
-            } finally {
-                connection.disconnect()
+            } catch (error: Exception) {
+                lastFailure = error
+                // A 404 on delete means the row is already gone; treat as done.
+                if (method == "DELETE" && error.message?.contains("HTTP 404") == true) {
+                    lastBackendContactAt.set(System.currentTimeMillis())
+                    return true
+                }
+                recordFailure(error)
+                if (!isRetryable(error) || attempt == 1) break
+                Log.w(TAG, "$method $path failed; retrying: ${error.message}")
+                runCatching { Thread.sleep(1_500L) }
             }
-            true
-        } catch (error: Exception) {
-            Log.w(TAG, "POST $path failed: ${error.message}")
-            false
+        }
+        Log.w(TAG, "$method $path failed: ${lastFailure?.message}")
+        return false
+    }
+
+    private fun isRetryable(error: Exception): Boolean {
+        if (error is SocketTimeoutException || error is UnknownHostException) return true
+        val message = error.message.orEmpty()
+        // Retry server-side failures and throttling; never retry auth/validation.
+        return message.contains("HTTP 5") ||
+            message.contains("HTTP 408") ||
+            message.contains("HTTP 429")
+    }
+
+    private fun recordFailure(error: Exception) {
+        lastError = when (error) {
+            is SocketTimeoutException -> "Server did not answer in time"
+            is UnknownHostException -> "No internet connection"
+            else -> error.message?.take(180) ?: "Network error"
+        }
+        lastUnauthorized = lastUnauthorized ||
+            error.message?.contains("HTTP 401") == true
+        if (lastUnauthorized) {
+            // Surface a rejected token even when it happens during a pull, so the
+            // user is told to sign in again instead of staring at stale data.
+            SyncStatusHolder.onPushFailed(lastError, unauthorized = true)
         }
     }
 
@@ -547,11 +673,16 @@ object RemoteSync {
         SessionManager.sessionToken?.let { setRequestProperty("Authorization", "Bearer $it") }
     }
 
-    private fun open(rawUrl: String, method: String): HttpURLConnection {
+    private fun open(
+        rawUrl: String,
+        method: String,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): HttpURLConnection {
         val connection = URL(rawUrl).openConnection() as HttpURLConnection
         connection.requestMethod = method
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.instanceFollowRedirects = false
         return connection
     }

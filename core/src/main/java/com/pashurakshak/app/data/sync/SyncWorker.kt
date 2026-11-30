@@ -70,7 +70,17 @@ class SyncWorker(
 
             // Phase 2: push everything still pending — animals, vaccinations,
             // alerts and unsynced reports — through the same fast path the UI uses.
+            runCatching { com.pashurakshak.app.data.sync.RemoteSync.warmUp(maxAgeMs = 0L) }
             runCatching { com.pashurakshak.app.data.sync.SyncEngine.pushPendingOnce() }
+                .onSuccess { outcome ->
+                    if (!outcome.ok) {
+                        SyncStatusHolder.onPushFailed(outcome.error, outcome.unauthorized)
+                        if (outcome.unauthorized) {
+                            com.pashurakshak.app.data.SessionManager.invalidateSession()
+                            SyncStatusHolder.onSessionRejected()
+                        }
+                    }
+                }
                 .onFailure { Log.w(TAG, "Pending push failed: ${it.message}") }
 
             // Phase 3: refresh local rows. Delta pull keeps the cycle small; a

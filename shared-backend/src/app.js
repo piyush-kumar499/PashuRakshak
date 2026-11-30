@@ -12,6 +12,7 @@ import { clearOtps, listOtps } from './core/services/otpLog.js';
 import routes from './routes.js';
 
 const app = express();
+const startedAt = Date.now();
 
 // Log a secret-free mail summary on every boot/cold start so Render logs make
 // misconfiguration obvious (missing key, SMTP key used as API key, etc.).
@@ -68,6 +69,11 @@ app.get('/health', (_req, res) => {
   const mail = getMailerStatus();
   res.status(200).json({
     status: 'ok',
+    // Render injects the deployed commit; the app uses this to confirm that the
+    // write-through backend (not a stale deploy) is actually serving requests.
+    commit: process.env.RENDER_GIT_COMMIT ?? null,
+    startedAt,
+    uptimeSeconds: Math.round(process.uptime()),
     mail: {
       configuredMode: mail.configuredMode,
       resolvedMode: mail.resolvedMode,

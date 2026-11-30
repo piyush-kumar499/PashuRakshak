@@ -31,6 +31,7 @@ object SessionManager {
     private const val KEY_VILLAGE = "village"
     private const val KEY_PINCODE = "pincode"
     private const val KEY_PROFILE_COMPLETE = "profileComplete"
+    private const val KEY_PREVIOUS_UID = "previousUid"
 
     private const val VET_PACKAGE = "com.pashurakshak.vet"
 
@@ -45,6 +46,16 @@ object SessionManager {
      */
     @Volatile
     var needsLocalDataWipe: Boolean = false
+        private set
+
+    /**
+     * Account that owned the local rows before the current sign-in.
+     *
+     * Kept after an expired/rejected session so queued offline writes survive a
+     * re-login by the same account, while a different account still triggers the
+     * local wipe in [AuthRepository.establishSession].
+     */
+    var previousUid: String? = null
         private set
 
     /** Role of this install — set once from the applicationId at startup. */
@@ -118,12 +129,19 @@ object SessionManager {
         profileComplete = stored.getBoolean(KEY_PROFILE_COMPLETE, false)
         val storedRole = stored.getString(KEY_ROLE, null)?.let { runCatching { Role.valueOf(it) }.getOrNull() }
         tokenExpiresAtMs = sessionToken?.let(::tokenExpiryMillis) ?: 0L
+        val storedUid = stored.getString(KEY_UID, null)
+        previousUid = stored.getString(KEY_PREVIOUS_UID, null) ?: storedUid
         val hadStoredSession = sessionToken != null || uid != null || storedRole != null
         // Sessions without a valid backend token must re-login.
         if (sessionToken == null || storedRole == null || isSessionExpired) {
-            if (hadStoredSession) needsLocalDataWipe = true
+            // An expired token is not a new account: remember the owner so a
+            // re-login by the same farmer keeps queued offline writes, while a
+            // different account still wipes the previous user's rows.
+            if (hadStoredSession && storedUid != null) previousUid = storedUid
+            needsLocalDataWipe = false
             clearInMemory()
             prefs?.clearAll()
+            prefs?.putString(KEY_PREVIOUS_UID, previousUid)
         } else {
             role = storedRole
             needsLocalDataWipe = false
@@ -157,7 +175,9 @@ object SessionManager {
         this.profileComplete = profileComplete
         this.tokenExpiresAtMs = tokenExpiryMillis(token)
         this.needsLocalDataWipe = false
+        this.previousUid = null
         prefs?.edit {
+            putString(KEY_PREVIOUS_UID, null)
             putString(KEY_SESSION_TOKEN, token)
             putString(KEY_UID, userId)
             putString(KEY_PHONE, userPhone)
@@ -201,6 +221,31 @@ object SessionManager {
     fun logout() {
         clearInMemory()
         prefs?.clearAll()
+        previousUid = null
+    }
+
+    /**
+     * The backend rejected the stored session token (expired, revoked, or the
+     * server's signing secret was rotated). Keep the account id and every local
+     * row — including unsynced reports — but drop the credentials so the app
+     * sends the user back through login instead of retrying a doomed request
+     * forever.
+     *
+     * A re-login by the same account resumes the queued writes; signing in as a
+     * different account still wipes the old rows in AuthRepository.
+     */
+    fun invalidateSession() {
+        if (uid != null) {
+            previousUid = uid
+            prefs?.putString(KEY_PREVIOUS_UID, uid)
+        }
+        sessionToken = null
+        role = null
+        tokenExpiresAtMs = 0L
+        prefs?.edit {
+            remove(KEY_SESSION_TOKEN)
+            remove(KEY_ROLE)
+        }
     }
 
     private fun clearInMemory() {

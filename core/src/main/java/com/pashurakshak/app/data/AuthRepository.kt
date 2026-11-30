@@ -5,6 +5,8 @@ import com.google.android.gms.tasks.Tasks
 import com.google.firebase.messaging.FirebaseMessaging
 import com.pashurakshak.app.BuildConfig
 import com.pashurakshak.app.data.local.TursoClient
+import com.pashurakshak.app.data.sync.SyncEngine
+import com.pashurakshak.app.data.sync.SyncStatusHolder
 import com.pashurakshak.app.di.ServiceLocator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +165,7 @@ class AuthRepository(private val db: TursoClient) {
         role: SessionManager.Role,
     ) {
         val newUid = user.optString("id")
-        val previousUid = SessionManager.uid
+        val previousUid = SessionManager.uid ?: SessionManager.previousUid
         if (
             SessionManager.needsLocalDataWipe ||
             (previousUid != null && newUid.isNotBlank() && previousUid != newUid)
@@ -187,6 +189,10 @@ class AuthRepository(private val db: TursoClient) {
         )
         // Application-scoped so navigation can't cancel local row + device registration.
         syncLocalAccount(role)
+        // A fresh login clears the "session expired" banner and immediately
+        // flushes the rows that were waiting on the old token.
+        SyncStatusHolder.onSignedIn()
+        SyncEngine.onForeground()
     }
 
     /** Public entry for FCM token rotation (PushMessagingService.onNewToken). */

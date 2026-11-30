@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Every local mutation calls [requestPush] right after its local write. That
  * launches a short, coalesced push on the app's own coroutine scope — no
  * WorkManager scheduling, no 15-minute periodic wait. A failed push keeps the
- * pending marker and is retried with a short exponential backoff while the app
- * is alive; WorkManager remains the safety net when the process is killed.
+ * pending marker and is retried every few seconds while the app is alive;
+ * WorkManager remains the safety net when the process is killed.
  *
  * Pulls are event-driven too: app start, foreground, network reconnect and FCM
  * `report_updated` messages call [requestPull] / [requestFullPull].
@@ -39,45 +39,71 @@ object SyncEngine {
     private val pullScheduled = AtomicBoolean(false)
     private val retryAttempt = AtomicInteger(0)
 
-    /** 5 s → 15 s → 45 s → 2 min → 5 min, then let WorkManager take over. */
-    private val retryDelaysMs = longArrayOf(5_000L, 15_000L, 45_000L, 120_000L, 300_000L)
+    /** 2 s → 5 s → 10 s → 20 s → 30 s → 60 s, then every 60 s while alive. */
+    private val retryDelaysMs = longArrayOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
 
     @Volatile
     private var retryJob: Job? = null
 
+    /** Result of one push sweep, including the reason it failed. */
+    data class PushOutcome(
+        val ok: Boolean,
+        val error: String? = null,
+        /** Backend rejected the session token — retrying cannot fix it. */
+        val unauthorized: Boolean = false,
+    )
+
     /** Queue an immediate push of everything still marked pending. */
     fun requestPush() {
-        if (!SessionManager.isLoggedIn) return
+        if (!SessionManager.isLoggedIn) {
+            // A token that expired while the app was open used to make every
+            // write a silent no-op. Drop the dead credentials and tell the UI.
+            if (SessionManager.isSessionExpired) {
+                SessionManager.invalidateSession()
+                SyncStatusHolder.onSessionRejected()
+            }
+            return
+        }
         pushDirty.set(true)
         if (!pushScheduled.compareAndSet(false, true)) return
 
+        SyncStatusHolder.setSyncing(true)
         scope.launch {
-            var failed = false
+            var outcome = PushOutcome(ok = true)
             try {
                 while (pushDirty.getAndSet(false)) {
-                    val ok = pushMutex.withLock { pushPendingOnce() }
-                    if (!ok) {
-                        failed = true
-                        break
-                    }
+                    outcome = pushMutex.withLock { pushPendingOnce() }
+                    if (!outcome.ok) break
                     retryAttempt.set(0)
                 }
             } catch (error: Throwable) {
                 Log.w(TAG, "push cycle failed: ${error.message}", error)
-                failed = true
+                outcome = PushOutcome(ok = false, error = error.message ?: "Sync failed")
             } finally {
                 pushScheduled.set(false)
+                SyncStatusHolder.setSyncing(false)
             }
 
-            if (!failed) {
-                // Write-through succeeded — clear the "N changes pending" banner
-                // now instead of waiting for its 30 s poll.
+            if (outcome.ok) {
+                retryAttempt.set(0)
+                retryJob?.cancel()
+                retryJob = null
+                SyncStatusHolder.onPushSucceeded()
+                // Clear the "N changes pending" banner immediately instead of
+                // waiting for its 30 s poll.
                 runCatching { SyncStatusHolder.refreshPendingCount() }
-            }
-            if (failed) {
-                scheduleRetry()
-            } else if (pushDirty.get()) {
-                requestPush()
+                if (pushDirty.get()) requestPush()
+            } else {
+                SyncStatusHolder.onPushFailed(outcome.error, outcome.unauthorized)
+                runCatching { SyncStatusHolder.refreshPendingCount() }
+                if (outcome.unauthorized) {
+                    // Retrying a rejected token can never succeed. Force a
+                    // re-login instead of looping forever in the background.
+                    SessionManager.invalidateSession()
+                    SyncStatusHolder.onSessionRejected()
+                } else {
+                    scheduleRetry(unauthorized = false)
+                }
             }
         }
     }
@@ -112,16 +138,27 @@ object SyncEngine {
         }
     }
 
-    /** App process start: flush the queue and reconcile everything once. */
+    /**
+     * App process start: wake the backend, flush the queue and reconcile once.
+     * Waking first matters on Render Free — otherwise the first user write hits
+     * a sleeping instance and times out.
+     */
     fun onAppStarted() {
-        requestPush()
-        requestFullPull()
+        scope.launch {
+            runCatching { RemoteSync.warmUp() }
+            requestPush()
+            requestFullPull()
+        }
     }
 
-    /** Activity resumed: flush pending writes and refresh deltas. */
+    /** Activity resumed: wake the backend, flush pending writes, refresh deltas. */
     fun onForeground() {
-        requestPush()
-        requestPull(force = false)
+        if (!SessionManager.isLoggedIn) return
+        scope.launch {
+            runCatching { RemoteSync.warmUp() }
+            requestPush()
+            requestPull(force = false)
+        }
     }
 
     /** Connectivity restored: flush and refresh everything with a full pull. */
@@ -133,48 +170,72 @@ object SyncEngine {
     /**
      * Push every pending animal/vaccination/alert and every unsynced report once.
      * Reports are pushed with `skipAi` here — the advisory has its own fast path
-     * on submit. Returns false if anything failed.
+     * on submit.
      */
-    suspend fun pushPendingOnce(): Boolean {
-        if (!SessionManager.isLoggedIn) return true
+    suspend fun pushPendingOnce(): PushOutcome {
+        if (!SessionManager.isLoggedIn) return PushOutcome(ok = true)
 
         var ok = RemoteSync.pushPending()
+        var error = RemoteSync.lastError
+        var unauthorized = RemoteSync.lastUnauthorized
 
         val repository = ServiceLocator.reportRepository
         val pushApi = ServiceLocator.reportPushApi
         for (report in repository.getUnsyncedReports()) {
             when (
-                pushApi.pushReport(
+                val result = pushApi.pushReport(
                     report,
                     skipAi = true,
-                    connectTimeoutMs = 5_000,
-                    readTimeoutMs = 12_000,
+                    connectTimeoutMs = 15_000,
+                    readTimeoutMs = 75_000,
                 )
             ) {
                 is ReportPushApi.PushResult.Success ->
                     repository.update(report.copy(synced = true))
-                is ReportPushApi.PushResult.Failure -> ok = false
+                is ReportPushApi.PushResult.Failure -> {
+                    ok = false
+                    if (error.isNullOrBlank()) error = result.message
+                    unauthorized = unauthorized || result.code == 401
+                }
             }
         }
-        return ok
+        return PushOutcome(ok = ok, error = error, unauthorized = unauthorized)
     }
 
     /** Pull once (used by the WorkManager safety net). */
     suspend fun pullOnce(force: Boolean = true, delta: Boolean = true): Boolean =
         RemoteSync.pullAll(force = force, delta = delta)
 
-    private fun scheduleRetry() {
-        val attempt = retryAttempt.get()
-        if (attempt >= retryDelaysMs.size) return
-        retryAttempt.set(attempt + 1)
+    /**
+     * Never give up while the process is alive. A short ladder covers transient
+     * drops; after that we keep checking once a minute so a write made right
+     * before the app was backgrounded still lands. Auth failures back off to
+     * two minutes because only a fresh login can fix them.
+     */
+    private fun scheduleRetry(unauthorized: Boolean) {
+        val attempt = retryAttempt.getAndIncrement()
+        val delayMs = if (unauthorized) {
+            120_000L
+        } else {
+            retryDelaysMs[attempt.coerceAtMost(retryDelaysMs.lastIndex)]
+        }
 
         synchronized(this) {
             if (retryJob?.isActive == true) return
             retryJob = scope.launch {
-                delay(retryDelaysMs[attempt])
-                requestPush()
+                delay(delayMs)
+                retryJob = null
+                if (SessionManager.isLoggedIn) requestPush()
             }
         }
+    }
+
+    /** Force an immediate retry (used by the banner / "Sync now"). */
+    fun retryNow() {
+        retryJob?.cancel()
+        retryJob = null
+        retryAttempt.set(0)
+        requestPush()
     }
 
     /** Drop queued retries after sign-out / local data wipe. */
