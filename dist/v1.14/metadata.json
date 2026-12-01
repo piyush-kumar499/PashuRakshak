@@ -1,0 +1,35 @@
+{
+    "versionName":  "1.14",
+    "versionCode":  15,
+    "buildDate":  "2026-12-01 07:47:39 +05:30",
+    "gitCommit":  "a61ddb8",
+    "gitBranch":  "main",
+    "signedWith":  "PashuRakshak release keystore",
+    "certSha256":  "4c22286b58b4cde8e7fbba742bdf2f6ffdc78c0d4ddd7d1728843d665d276ee4",
+    "apks":  [
+                 {
+                     "app":  "farmer",
+                     "file":  "PashuRakshak-Farmer-v1.14.apk",
+                     "abis":  [
+                                  "arm64-v8a",
+                                  "armeabi-v7a",
+                                  "x86",
+                                  "x86_64"
+                              ],
+                     "sizeMb":  141.3,
+                     "sha256":  "b8ce3bd0305d9d6ac7c76d5e24f6fc713b1388e4b03cb452a721a7944ce93d35"
+                 },
+                 {
+                     "app":  "vet",
+                     "file":  "PashuRakshak-Vet-v1.14.apk",
+                     "abis":  [
+                                  "arm64-v8a",
+                                  "armeabi-v7a",
+                                  "x86",
+                                  "x86_64"
+                              ],
+                     "sizeMb":  141.3,
+                     "sha256":  "0aa28b9a9482df44d253291815566980f0e0a7b1bca327fcdce48cb541a67d3f"
+                 }
+             ]
+}
