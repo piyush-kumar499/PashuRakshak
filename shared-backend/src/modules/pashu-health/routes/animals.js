@@ -202,16 +202,47 @@ router.put('/:id', verifySession, requireRole('farmer', 'vet'), async (req, res)
   }
 });
 
-/** DELETE /api/v1/pashu-health/animals/:id */
+/**
+ * DELETE /api/v1/pashu-health/animals/:id
+ *
+ * Vaccinations and symptom reports reference the animal with a plain foreign
+ * key (no ON DELETE CASCADE), and reports are referenced by visit
+ * verifications, government alerts and AI tables. Deleting the animal row on
+ * its own therefore fails with a constraint error as soon as the animal has any
+ * history, which left the app's queued delete retrying forever. Remove the
+ * whole dependency tree in one write transaction so the delete is atomic and
+ * the same id can never be re-pulled afterwards.
+ */
 router.delete('/:id', verifySession, requireRole('farmer'), async (req, res) => {
+  const id = req.params.id;
   try {
-    const result = await db.execute({
-      sql: 'DELETE FROM pashu_animals WHERE id = ? AND owner_farmer_id = ?',
-      args: [req.params.id, req.userId],
+    const owned = await db.execute({
+      sql: 'SELECT id FROM pashu_animals WHERE id = ? AND owner_farmer_id = ?',
+      args: [id, req.userId],
     });
-    if (result.rowsAffected === 0) {
+    if (owned.rows.length === 0) {
       return res.status(404).json({ error: 'not_found', message: 'Animal not found.' });
     }
+
+    const reportIds = 'SELECT id FROM pashu_symptom_reports WHERE animal_id = ?';
+    await db.batch(
+      [
+        { sql: `DELETE FROM pashu_gov_alerts WHERE report_id IN (${reportIds})`, args: [id] },
+        {
+          sql: `DELETE FROM pashu_visit_verifications WHERE report_id IN (${reportIds})`,
+          args: [id],
+        },
+        { sql: `DELETE FROM pashu_ai_responses WHERE report_id IN (${reportIds})`, args: [id] },
+        { sql: `DELETE FROM pashu_ai_conversations WHERE report_id IN (${reportIds})`, args: [id] },
+        { sql: 'DELETE FROM pashu_symptom_reports WHERE animal_id = ?', args: [id] },
+        { sql: 'DELETE FROM pashu_vaccinations WHERE animal_id = ?', args: [id] },
+        {
+          sql: 'DELETE FROM pashu_animals WHERE id = ? AND owner_farmer_id = ?',
+          args: [id, req.userId],
+        },
+      ],
+      'write',
+    );
     return res.status(200).json({ success: true });
   } catch (error) {
     console.error('[pashu-health/animals] delete failed:', error);

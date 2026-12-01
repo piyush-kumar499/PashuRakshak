@@ -205,6 +205,19 @@ object RemoteSync {
         return deleted
     }
 
+    suspend fun pushReportDelete(id: String): Boolean {
+        val deleted = withContext(Dispatchers.IO) {
+            deleteJson("/api/v1/pashu-health/reports/$id")
+        }
+        if (deleted) {
+            ServiceLocator.pendingSyncRepository.remove(
+                PendingSyncRepository.EntityType.REPORT,
+                id,
+            )
+        }
+        return deleted
+    }
+
     private fun deleteJson(path: String): Boolean {
         if (baseUrl.isBlank() || !SessionManager.isLoggedIn) return false
         return requestWithRetry("DELETE", path, null)
@@ -324,6 +337,22 @@ object RemoteSync {
                     } else {
                         pushAlert(alert)
                     }
+                }
+            }
+            allOk = ok && allOk
+        }
+
+        for (item in pending.get(PendingSyncRepository.EntityType.REPORT)) {
+            val ok = when (item.operation) {
+                PendingSyncRepository.Operation.DELETE -> {
+                    pushReportDelete(item.entityId)
+                }
+                PendingSyncRepository.Operation.UPSERT -> {
+                    // Reports are uploaded through their `synced` flag, so an
+                    // upsert marker here would be a stray. Drop it instead of
+                    // wedging the queue.
+                    pending.remove(PendingSyncRepository.EntityType.REPORT, item.entityId)
+                    true
                 }
             }
             allOk = ok && allOk
@@ -454,6 +483,13 @@ object RemoteSync {
             val id = row.optCleanString("id").orEmpty()
             val animalId = row.optCleanString("animal_id").orEmpty()
             if (id.isBlank() || animalId.isBlank()) continue
+            if (ServiceLocator.pendingSyncRepository.hasPending(
+                    PendingSyncRepository.EntityType.REPORT,
+                    id,
+                )
+            ) {
+                continue
+            }
             if (!isVet && row.optString("farmer_id") != uid) continue
             runCatching {
                 val symptomsJson = row.optCleanString("symptoms") ?: "[]"

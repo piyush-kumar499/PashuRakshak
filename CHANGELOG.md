@@ -2,6 +2,26 @@
 
 All notable changes to the PashuRakshak Android apps (farmer and vet).
 
+## [1.14] - 2026-12-01
+
+### Deletes now reach the database
+
+- **Deleting an animal with history no longer fails.** The animal, its
+  vaccinations, its symptom reports and the rows those reports own (visit
+  verifications, government alerts, AI records) are now removed together in one
+  backend transaction. Previously the foreign-key constraint made the server
+  reject the delete with HTTP 500, so the row disappeared on the phone but came
+  back on the next pull.
+- **Report deletes have a backend route.** `DELETE /reports/:id` removes the
+  report and its dependent rows, and the app queues a durable tombstone so an
+  in-flight pull cannot resurrect it.
+- **Cascaded deletes are queued too.** Removing an animal locally now queues
+  delete markers for its vaccinations and reports as well as the animal, so
+  offline deletes are applied in the right order and the next pull skips rows
+  that are waiting to be deleted.
+- Deletes remain idempotent: a `404` (already removed) is treated as success, so
+  a retried delete can never wedge the queue.
+
 ## [1.13] - 2026-11-30
 
 ### Sync that stops failing silently

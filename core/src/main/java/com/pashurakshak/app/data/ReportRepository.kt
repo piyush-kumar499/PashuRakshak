@@ -9,11 +9,15 @@ import com.pashurakshak.app.data.local.int
 import com.pashurakshak.app.data.local.long
 import com.pashurakshak.app.data.local.string
 import com.pashurakshak.app.data.local.stringOrNull
+import com.pashurakshak.app.data.sync.SyncEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import tech.turso.libsql.Row
 
-class ReportRepository(private val db: TursoClient) {
+class ReportRepository(
+    private val db: TursoClient,
+    private val pendingSync: PendingSyncRepository,
+) {
 
     suspend fun insert(report: SymptomReport) {
         db.execute(
@@ -138,7 +142,13 @@ class ReportRepository(private val db: TursoClient) {
     }
 
     suspend fun delete(id: String) {
+        // Visit verifications reference the report (local FK is ON), so they
+        // must be removed first. The tombstone stops the next pull from
+        // bringing the report back and drives the backend DELETE.
+        db.execute("DELETE FROM pashu_visit_verifications WHERE report_id = ?", id)
         db.execute("DELETE FROM symptom_reports WHERE id = ?", id)
+        pendingSync.enqueueDelete(PendingSyncRepository.EntityType.REPORT, id)
+        SyncEngine.requestPush()
     }
 
     suspend fun insertVisitVerification(

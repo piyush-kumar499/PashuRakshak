@@ -42,7 +42,9 @@ object ServiceLocator {
         AnimalRepository(database, pendingSyncRepository)
     }
     val farmerRepository: FarmerRepository by lazy { FarmerRepository() }
-    val reportRepository: ReportRepository by lazy { ReportRepository(database) }
+    val reportRepository: ReportRepository by lazy {
+        ReportRepository(database, pendingSyncRepository)
+    }
     val vaccinationRepository: VaccinationRepository by lazy {
         VaccinationRepository(database, pendingSyncRepository)
     }

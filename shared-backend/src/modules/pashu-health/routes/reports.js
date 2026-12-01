@@ -488,4 +488,42 @@ router.get('/:id', verifySession, requireRole('farmer', 'vet'), async (req, res)
   }
 });
 
+/**
+ * DELETE /api/v1/pashu-health/reports/:id
+ *
+ * Farmers can remove their own report. Visit verifications, government alerts
+ * and AI tables reference the report with plain foreign keys, so those rows
+ * must be removed in the same transaction or the delete is rejected.
+ */
+router.delete('/:id', verifySession, requireRole('farmer'), async (req, res) => {
+  const id = req.params.id;
+  try {
+    const owned = await db.execute({
+      sql: 'SELECT id FROM pashu_symptom_reports WHERE id = ? AND farmer_id = ?',
+      args: [id, req.userId],
+    });
+    if (owned.rows.length === 0) {
+      return res.status(404).json({ error: 'not_found', message: 'Report not found.' });
+    }
+
+    await db.batch(
+      [
+        { sql: 'DELETE FROM pashu_gov_alerts WHERE report_id = ?', args: [id] },
+        { sql: 'DELETE FROM pashu_visit_verifications WHERE report_id = ?', args: [id] },
+        { sql: 'DELETE FROM pashu_ai_responses WHERE report_id = ?', args: [id] },
+        { sql: 'DELETE FROM pashu_ai_conversations WHERE report_id = ?', args: [id] },
+        {
+          sql: 'DELETE FROM pashu_symptom_reports WHERE id = ? AND farmer_id = ?',
+          args: [id, req.userId],
+        },
+      ],
+      'write',
+    );
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    console.error('[pashu-health/reports] delete failed:', error);
+    return res.status(500).json({ error: 'delete_failed', message: 'Could not delete the report.' });
+  }
+});
+
 export default router;

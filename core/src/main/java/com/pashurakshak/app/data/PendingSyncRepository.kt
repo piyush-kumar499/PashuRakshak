@@ -8,8 +8,9 @@ import tech.turso.libsql.Row
 /**
  * Durable queue of locally changed rows that still need to reach the backend.
  *
- * Reports keep their existing `synced` flag. Animals, vaccinations and alerts
- * use this queue so a periodic sync no longer re-uploads every local row.
+ * Reports keep their existing `synced` flag for upserts; this queue carries
+ * their deletes (tombstones) so a pull cannot resurrect a removed report.
+ * Animals, vaccinations and alerts use this queue for both directions.
  * The primary key coalesces repeated edits into one pending operation.
  */
 class PendingSyncRepository(private val db: TursoClient) {
@@ -17,7 +18,8 @@ class PendingSyncRepository(private val db: TursoClient) {
     enum class EntityType(val value: String) {
         ANIMAL("animal"),
         VACCINATION("vaccination"),
-        ALERT("alert");
+        ALERT("alert"),
+        REPORT("report");
 
         companion object {
             fun fromValue(value: String): EntityType? = entries.firstOrNull { it.value == value }

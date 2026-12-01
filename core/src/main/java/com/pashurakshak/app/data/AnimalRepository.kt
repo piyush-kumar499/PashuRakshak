@@ -56,7 +56,37 @@ class AnimalRepository(
     }
 
     suspend fun delete(id: String) {
+        val reportIds = db.query(
+            "SELECT id FROM symptom_reports WHERE animal_id = ?",
+            id,
+        ) { it.string(0) }
+        val vaccinationIds = db.query(
+            "SELECT id FROM vaccinations WHERE animal_id = ?",
+            id,
+        ) { it.string(0) }
+
+        // Local foreign keys are enforced (PRAGMA foreign_keys = ON), so the
+        // dependent rows must be removed before the animal itself. Visit
+        // verifications reference reports, so they go first.
+        db.execute(
+            "DELETE FROM pashu_visit_verifications WHERE report_id IN " +
+                "(SELECT id FROM symptom_reports WHERE animal_id = ?)",
+            id,
+        )
+        db.execute("DELETE FROM symptom_reports WHERE animal_id = ?", id)
+        db.execute("DELETE FROM vaccinations WHERE animal_id = ?", id)
         db.execute("DELETE FROM animals WHERE id = ?", id)
+
+        // Tombstones keep the next pull from re-inserting what we just removed
+        // and let the backend clear the rows even when the animal delete lands
+        // later. The server cascades the same tree, so the child deletes that
+        // follow are idempotent 404s.
+        reportIds.forEach {
+            pendingSync.enqueueDelete(PendingSyncRepository.EntityType.REPORT, it)
+        }
+        vaccinationIds.forEach {
+            pendingSync.enqueueDelete(PendingSyncRepository.EntityType.VACCINATION, it)
+        }
         pendingSync.enqueueDelete(PendingSyncRepository.EntityType.ANIMAL, id)
         SyncEngine.requestPush()
     }
