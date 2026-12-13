@@ -1,13 +1,13 @@
-import java.util.Properties
+﻿import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
 }
 
-// Farmer app — applicationId must match the Firebase package in
+// Farmer app â€” applicationId must match the Firebase package in
 // google-services.json (com.pashurakshak.app). Applies the Google Services
 // plugin only when that file is present so the project builds before Firebase
-// is configured (copy google-services.json.example → google-services.json).
+// is configured (copy google-services.json.example â†’ google-services.json).
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
@@ -37,8 +37,8 @@ android {
         targetSdk {
             version = release(37)
         }
-        versionCode = 15
-        versionName = "1.14"
+        versionCode = 16
+        versionName = "1.15"
     }
 
     // Resolve the configured keystore relative to the ROOT project (not this

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the vet icon field; also tints the splash background. -->
+    <color name="ic_launcher_background">#00333C</color>
+</resources>

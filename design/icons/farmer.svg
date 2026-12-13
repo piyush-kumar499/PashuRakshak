@@ -1,0 +1,154 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="34%" cy="22%" r="92%">
+      <stop offset="0" stop-color="#3A8F5C"/>
+      <stop offset="0.42" stop-color="#1B5E20"/>
+      <stop offset="0.78" stop-color="#0E3A22"/>
+      <stop offset="1" stop-color="#061A10"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="48%" r="50%">
+      <stop offset="0" stop-color="#7BD389" stop-opacity="0.55"/>
+      <stop offset="0.62" stop-color="#4CAF50" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#4CAF50" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="0.46" stop-color="#FFFFFF" stop-opacity="0.035"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="50%" cy="46%" r="74%">
+      <stop offset="0.52" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.38"/>
+    </radialGradient>
+
+    <linearGradient id="shieldFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFDF7"/>
+      <stop offset="0.52" stop-color="#FFF6E2"/>
+      <stop offset="1" stop-color="#EFD9AE"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBEFC0"/>
+      <stop offset="0.34" stop-color="#E7C873"/>
+      <stop offset="0.62" stop-color="#C9A24A"/>
+      <stop offset="1" stop-color="#8A651B"/>
+    </linearGradient>
+    <linearGradient id="goldSoft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FCE9AE"/>
+      <stop offset="1" stop-color="#C9A24A"/>
+    </linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9A7422" stop-opacity="0"/>
+      <stop offset="0.7" stop-color="#9A7422" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#9A7422" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <linearGradient id="cowBody" x1="0.18" y1="0" x2="0.82" y2="1">
+      <stop offset="0" stop-color="#A06B43"/>
+      <stop offset="0.46" stop-color="#71462A"/>
+      <stop offset="1" stop-color="#41250F"/>
+    </linearGradient>
+    <linearGradient id="cowTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C08A5A" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#8A5A36" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="blaze" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFAEE"/>
+      <stop offset="1" stop-color="#F1DDBD"/>
+    </linearGradient>
+    <linearGradient id="muzzle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6CDBB"/>
+      <stop offset="1" stop-color="#D99A86"/>
+    </linearGradient>
+    <linearGradient id="horn" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#FFFDF4"/>
+      <stop offset="0.5" stop-color="#EFD8A9"/>
+      <stop offset="1" stop-color="#B98F3E"/>
+    </linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE79A"/>
+      <stop offset="0.45" stop-color="#F2C14E"/>
+      <stop offset="1" stop-color="#A9761B"/>
+    </linearGradient>
+
+    <filter id="shieldShadow" x="-35%" y="-35%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="emblemShadow" x="-35%" y="-35%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#2A150A" flood-opacity="0.38"/>
+    </filter>
+    <filter id="haloBlur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="42"/>
+    </filter>
+
+    <path id="shieldShape" d="M512 258 C570 258 626 272 664 294 C678 302 684 316 684 332 L684 476 C684 596 624 680 512 748 C400 680 340 596 340 476 L340 332 C340 316 346 302 360 294 C398 272 454 258 512 258 Z"/>
+    <clipPath id="shieldClip"><use href="#shieldShape"/></clipPath>
+  </defs>
+
+  <!-- background -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="500" r="372" fill="url(#halo)" filter="url(#haloBlur)" opacity="0.85"/>
+  <rect width="1024" height="1024" fill="url(#gloss)"/>
+  <rect width="1024" height="1024" fill="url(#vignette)"/>
+
+  <g transform="translate(512 505) scale(1.18) translate(-512 -505)">
+  <!-- shield -->
+  <use href="#shieldShape" fill="url(#shieldFill)" stroke="url(#gold)" stroke-width="14" filter="url(#shieldShadow)"/>
+  <use href="#shieldShape" fill="none" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="4" transform="translate(512 500) scale(0.968) translate(-512 -500)"/>
+  <use href="#shieldShape" fill="none" stroke="#B8892E" stroke-opacity="0.42" stroke-width="3" transform="translate(512 500) scale(0.932) translate(-512 -500)"/>
+  <g clip-path="url(#shieldClip)">
+    <rect x="320" y="520" width="384" height="260" fill="url(#innerShade)"/>
+  </g>
+
+  <!-- cow -->
+  <g filter="url(#emblemShadow)">
+    <!-- ears -->
+    <g>
+      <ellipse cx="400" cy="466" rx="52" ry="33" transform="rotate(-30 400 466)" fill="url(#cowBody)"/>
+      <ellipse cx="400" cy="466" rx="30" ry="18" transform="rotate(-30 400 466)" fill="#D98C8C"/>
+      <ellipse cx="400" cy="460" rx="18" ry="9" transform="rotate(-30 400 460)" fill="#F2B4B4" opacity="0.75"/>
+      <ellipse cx="624" cy="466" rx="52" ry="33" transform="rotate(30 624 466)" fill="url(#cowBody)"/>
+      <ellipse cx="624" cy="466" rx="30" ry="18" transform="rotate(30 624 466)" fill="#D98C8C"/>
+      <ellipse cx="624" cy="460" rx="18" ry="9" transform="rotate(30 624 460)" fill="#F2B4B4" opacity="0.75"/>
+    </g>
+
+    <!-- horns -->
+    <g>
+      <path d="M450 390 C430 364 418 330 428 296 C454 310 474 346 490 380 Z" fill="url(#horn)" stroke="#A9761B" stroke-opacity="0.35" stroke-width="3"/>
+      <path d="M444 360 C438 340 436 320 442 306 C452 318 460 338 466 358" fill="none" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="7" stroke-linecap="round"/>
+      <path d="M574 390 C594 364 606 330 596 296 C570 310 550 346 534 380 Z" fill="url(#horn)" stroke="#A9761B" stroke-opacity="0.35" stroke-width="3"/>
+      <path d="M580 360 C586 340 588 320 582 306 C572 318 564 338 558 358" fill="none" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="7" stroke-linecap="round"/>
+    </g>
+
+    <!-- head -->
+    <path d="M512 350 C568 350 610 380 620 424 C628 458 624 496 614 528 C604 564 562 600 512 600 C462 600 420 564 410 528 C400 496 396 458 404 424 C414 380 456 350 512 350 Z" fill="url(#cowBody)"/>
+    <ellipse cx="478" cy="392" rx="52" ry="26" fill="url(#cowTop)"/>
+    <path d="M512 354 C534 354 548 380 548 414 C548 446 534 472 512 486 C490 472 476 446 476 414 C476 380 490 354 512 354 Z" fill="url(#blaze)"/>
+    <path d="M512 362 C526 362 536 382 536 410 C536 436 527 456 512 468 C497 456 488 436 488 410 C488 382 498 362 512 362 Z" fill="#FFFFFF" opacity="0.55"/>
+
+    <!-- eyes -->
+    <ellipse cx="468" cy="474" rx="15" ry="18" fill="#1B0F08"/>
+    <ellipse cx="556" cy="474" rx="15" ry="18" fill="#1B0F08"/>
+    <circle cx="463" cy="468" r="5" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="551" cy="468" r="5" fill="#FFFFFF" opacity="0.92"/>
+    <circle cx="472" cy="481" r="2.5" fill="#FFFFFF" opacity="0.55"/>
+    <circle cx="560" cy="481" r="2.5" fill="#FFFFFF" opacity="0.55"/>
+
+    <!-- muzzle -->
+    <ellipse cx="512" cy="548" rx="76" ry="54" fill="url(#muzzle)"/>
+    <ellipse cx="512" cy="532" rx="58" ry="24" fill="#FFFFFF" opacity="0.14"/>
+    <ellipse cx="488" cy="552" rx="8" ry="12" fill="#5A3320"/>
+    <ellipse cx="536" cy="552" rx="8" ry="12" fill="#5A3320"/>
+    <path d="M496 574 Q512 586 528 574" fill="none" stroke="#5A3320" stroke-width="7" stroke-linecap="round"/>
+    <ellipse cx="512" cy="592" rx="34" ry="8" fill="#8A4F3A" opacity="0.18"/>
+
+    <!-- collar + bell -->
+    <path d="M430 606 Q512 648 594 606" fill="none" stroke="#2F1B0F" stroke-width="18" stroke-linecap="round"/>
+    <path d="M432 614 Q512 656 592 614" fill="none" stroke="url(#goldSoft)" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <circle cx="512" cy="622" r="10" fill="none" stroke="url(#gold)" stroke-width="5"/>
+    <path d="M512 626 C538 626 556 646 556 670 L566 692 C568 700 562 708 552 708 L472 708 C462 708 456 700 458 692 L468 670 C468 646 486 626 512 626 Z" fill="url(#bell)" stroke="#8A651B" stroke-width="3"/>
+    <path d="M486 696 H538" fill="none" stroke="#6B4416" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="512" cy="714" r="10" fill="#6B4416"/>
+    <ellipse cx="493" cy="656" rx="10" ry="17" transform="rotate(-16 493 656)" fill="#FFFFFF" opacity="0.38"/>
+  </g>
+  </g>
+</svg>

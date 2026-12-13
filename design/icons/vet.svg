@@ -1,0 +1,122 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="34%" cy="18%" r="98%">
+      <stop offset="0" stop-color="#12727E"/>
+      <stop offset="0.4" stop-color="#0A5560"/>
+      <stop offset="0.78" stop-color="#00333C"/>
+      <stop offset="1" stop-color="#001A21"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="44%" r="50%">
+      <stop offset="0" stop-color="#7FF0E2" stop-opacity="0.3"/>
+      <stop offset="0.58" stop-color="#26C6DA" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#26C6DA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="50%" cy="44%" r="72%">
+      <stop offset="0.48" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.48"/>
+    </radialGradient>
+
+    <linearGradient id="shieldFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.5" stop-color="#FDF7E9"/>
+      <stop offset="1" stop-color="#E7D3AC"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.3" stop-color="#F2FBFB"/>
+      <stop offset="0.62" stop-color="#B9D5D9"/>
+      <stop offset="1" stop-color="#7B9AA1"/>
+    </linearGradient>
+    <linearGradient id="tube" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#0E7A84"/>
+      <stop offset="0.45" stop-color="#04525C"/>
+      <stop offset="1" stop-color="#01262E"/>
+    </linearGradient>
+    <linearGradient id="tubeHi" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C8FFF6"/>
+      <stop offset="1" stop-color="#48CFBB"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.3" stop-color="#E8F7F9"/>
+      <stop offset="0.6" stop-color="#A6C6CC"/>
+      <stop offset="1" stop-color="#5E838B"/>
+    </linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8A6D33" stop-opacity="0"/>
+      <stop offset="0.7" stop-color="#8A6D33" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#8A6D33" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <filter id="shieldShadow" x="-35%" y="-35%" width="170%" height="185%">
+      <feDropShadow dx="0" dy="26" stdDeviation="28" flood-color="#000000" flood-opacity="0.52"/>
+    </filter>
+    <filter id="emblemShadow" x="-35%" y="-35%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#002028" flood-opacity="0.35"/>
+    </filter>
+    <filter id="haloBlur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="44"/>
+    </filter>
+
+    <path id="shieldShape" d="M512 274 C568 274 622 287 658 308 C671 316 677 329 677 344 L677 478 C677 590 620 668 512 732 C404 668 347 590 347 478 L347 344 C347 329 353 316 366 308 C402 287 456 274 512 274 Z"/>
+    <clipPath id="shieldClip"><use href="#shieldShape"/></clipPath>
+  </defs>
+
+  <!-- background -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="480" r="368" fill="url(#halo)" filter="url(#haloBlur)" opacity="0.9"/>
+  <rect width="1024" height="1024" fill="url(#gloss)"/>
+  <rect width="1024" height="1024" fill="url(#vignette)"/>
+
+  <g transform="translate(512 505) scale(1.25) translate(-512 -505)">
+    <!-- shield -->
+    <use href="#shieldShape" fill="url(#shieldFill)" stroke="url(#silver)" stroke-width="13" filter="url(#shieldShadow)"/>
+    <use href="#shieldShape" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="4" transform="translate(512 505) scale(0.968) translate(-512 -505)"/>
+    <use href="#shieldShape" fill="none" stroke="#8A6D33" stroke-opacity="0.28" stroke-width="3" transform="translate(512 505) scale(0.93) translate(-512 -505)"/>
+    <g clip-path="url(#shieldClip)">
+      <rect x="330" y="520" width="370" height="250" fill="url(#innerShade)"/>
+    </g>
+
+    <g filter="url(#emblemShadow)">
+      <!-- stethoscope heart tubing -->
+      <path d="M512 636 C424 574 375 521 375 456 C375 402 416 369 462 369 C490 369 509 382 512 401 C515 382 534 369 562 369 C608 369 649 402 649 456 C649 521 600 574 512 636 Z"
+            fill="none" stroke="url(#tube)" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M512 618 C432 562 390 516 390 458 C390 412 424 386 462 386 C484 386 500 396 506 410 C512 396 528 386 550 386 C588 386 622 412 622 458 C622 516 580 562 500 618 Z"
+            fill="none" stroke="url(#tubeHi)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+
+      <!-- binaurals -->
+      <path d="M470 372 C457 342 455 312 466 288" fill="none" stroke="url(#tube)" stroke-width="24" stroke-linecap="round"/>
+      <path d="M554 372 C567 342 569 312 558 288" fill="none" stroke="url(#tube)" stroke-width="24" stroke-linecap="round"/>
+      <circle cx="464" cy="279" r="16" fill="url(#metal)" stroke="#3B646B" stroke-width="3.5"/>
+      <circle cx="560" cy="279" r="16" fill="url(#metal)" stroke="#3B646B" stroke-width="3.5"/>
+      <circle cx="464" cy="279" r="5.5" fill="#0B5C64"/>
+      <circle cx="560" cy="279" r="5.5" fill="#0B5C64"/>
+
+      <!-- chest piece -->
+      <circle cx="512" cy="640" r="43" fill="url(#metal)" stroke="#3B646B" stroke-width="6"/>
+      <circle cx="512" cy="640" r="31" fill="#F5FEFF" stroke="#6E9299" stroke-width="3.5"/>
+      <circle cx="512" cy="640" r="31" fill="url(#mint)" opacity="0.25"/>
+      <path d="M512 623 V657 M495 640 H529" fill="none" stroke="#0B5C64" stroke-width="10" stroke-linecap="round"/>
+      <path d="M488 614 C494 603 503 598 512 598" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" opacity="0.85"/>
+      <path d="M512 682 C535 682 554 697 554 716" fill="none" stroke="url(#tube)" stroke-width="18" stroke-linecap="round"/>
+    </g>
+
+    <!-- paw print -->
+    <g fill="#04525C">
+      <path d="M512 500 C527 500 538 488 538 476 C538 466 530 458 512 458 C494 458 486 466 486 476 C486 488 497 500 512 500 Z"/>
+      <ellipse cx="470" cy="441" rx="14" ry="18" transform="rotate(-22 470 441)"/>
+      <ellipse cx="497" cy="424" rx="13" ry="17" transform="rotate(-7 497 424)"/>
+      <ellipse cx="527" cy="424" rx="13" ry="17" transform="rotate(7 527 424)"/>
+      <ellipse cx="554" cy="441" rx="14" ry="18" transform="rotate(22 554 441)"/>
+    </g>
+  </g>
+</svg>

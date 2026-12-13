@@ -2,6 +2,23 @@
 
 All notable changes to the PashuRakshak Android apps (farmer and vet).
 
+## [1.15] - 2026-12-13
+
+### New launcher icons
+
+- **Both apps have a proper icon.** The flat white plus on a green square is
+  replaced by a shaded enamel-badge mark that holds up on a home screen.
+- **Farmer app:** a gold-rimmed cream shield with a brown cow — cream blaze,
+  highlighted horns, brass bell — on a deep forest-green field.
+- **Vet app:** the same shield silhouette in silver on deep teal, with a
+  stethoscope whose tubing forms a heart, a paw print and a chrome chest piece
+  with a medical cross.
+- Icons ship as adaptive layers (separate background and foreground bitmaps) for
+  API 26+, circular and rounded legacy bitmaps for older launchers, and the
+  app-specific splash mark and background colour now match each app.
+- No behaviour changed: sync, the offline queue, notifications and the
+  monochrome status-bar icon are untouched.
+
 ## [1.14] - 2026-12-01
 
 ### Deletes now reach the database
