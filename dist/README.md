@@ -8,6 +8,7 @@ Share those `.apk` files; do not share the app installed on a phone.
 
 | Version | Code | Built | Commit | APKs |
 |---------|------|-------|--------|------|
+| [1.15](v1.15/VERSION_INFO.md) | 16 | 2026-12-13 11:08:47 +05:30 | 513ed04 | farmer, vet |
 | [1.14](v1.14/VERSION_INFO.md) | 15 | 2026-12-01 07:47:39 +05:30 | a61ddb8 | farmer, vet |
 | [1.13](v1.13/VERSION_INFO.md) | 14 | 2026-11-30 19:17:01 +05:30 | c8a7294 | farmer, vet |
 | [1.12](v1.12/VERSION_INFO.md) | 13 | 2026-11-30 17:07:04 +05:30 | 8a56011 | farmer, vet |
